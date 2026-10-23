@@ -13,6 +13,16 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{A42AF17D
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InfiniteDesktopComposer.Tests", "tests\InfiniteDesktopComposer.Tests\InfiniteDesktopComposer.Tests.csproj", "{B20333BA-16D4-4C4D-82F8-E7D18B8ED982}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InfiniteDesktopComposer.Infrastructure.Windows", "src\InfiniteDesktopComposer.Infrastructure.Windows\InfiniteDesktopComposer.Infrastructure.Windows.csproj", "{91879037-217F-4583-AF73-648AE1B4507F}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InfiniteDesktopComposer.Diagnostics", "src\InfiniteDesktopComposer.Diagnostics\InfiniteDesktopComposer.Diagnostics.csproj", "{4E3A809C-D1A7-4DC5-8968-A4CD68A21CA7}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InfiniteDesktopComposer.Windows.Tests", "tests\InfiniteDesktopComposer.Windows.Tests\InfiniteDesktopComposer.Windows.Tests.csproj", "{D445DA0A-3821-42BE-92B1-98CCBFC2FCF6}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{291815F3-2A04-498F-974A-243EA5626A76}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WindowProbes", "tools\WindowProbes\WindowProbes.csproj", "{C476F9EC-A895-4C70-8B56-1E245E5C7F1A}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -34,10 +44,30 @@ Global
 		{B20333BA-16D4-4C4D-82F8-E7D18B8ED982}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B20333BA-16D4-4C4D-82F8-E7D18B8ED982}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B20333BA-16D4-4C4D-82F8-E7D18B8ED982}.Release|Any CPU.Build.0 = Release|Any CPU
+		{91879037-217F-4583-AF73-648AE1B4507F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{91879037-217F-4583-AF73-648AE1B4507F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{91879037-217F-4583-AF73-648AE1B4507F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{91879037-217F-4583-AF73-648AE1B4507F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4E3A809C-D1A7-4DC5-8968-A4CD68A21CA7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4E3A809C-D1A7-4DC5-8968-A4CD68A21CA7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4E3A809C-D1A7-4DC5-8968-A4CD68A21CA7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4E3A809C-D1A7-4DC5-8968-A4CD68A21CA7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D445DA0A-3821-42BE-92B1-98CCBFC2FCF6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D445DA0A-3821-42BE-92B1-98CCBFC2FCF6}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D445DA0A-3821-42BE-92B1-98CCBFC2FCF6}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D445DA0A-3821-42BE-92B1-98CCBFC2FCF6}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C476F9EC-A895-4C70-8B56-1E245E5C7F1A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C476F9EC-A895-4C70-8B56-1E245E5C7F1A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C476F9EC-A895-4C70-8B56-1E245E5C7F1A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C476F9EC-A895-4C70-8B56-1E245E5C7F1A}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{14A12083-C7F9-4C18-9303-0C6DB481935A} = {75C4B137-E49A-4807-BD0E-756268C583B2}
 		{AB760CED-D265-435E-8E78-C6C29AD6B16D} = {75C4B137-E49A-4807-BD0E-756268C583B2}
 		{B20333BA-16D4-4C4D-82F8-E7D18B8ED982} = {A42AF17D-3B09-4ED9-9119-B8BE4CA22B70}
+		{91879037-217F-4583-AF73-648AE1B4507F} = {75C4B137-E49A-4807-BD0E-756268C583B2}
+		{4E3A809C-D1A7-4DC5-8968-A4CD68A21CA7} = {75C4B137-E49A-4807-BD0E-756268C583B2}
+		{D445DA0A-3821-42BE-92B1-98CCBFC2FCF6} = {A42AF17D-3B09-4ED9-9119-B8BE4CA22B70}
+		{C476F9EC-A895-4C70-8B56-1E245E5C7F1A} = {291815F3-2A04-498F-974A-243EA5626A76}
 	EndGlobalSection
 EndGlobal
