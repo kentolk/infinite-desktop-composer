@@ -14,7 +14,7 @@
       <StackPanel>
         <TextBlock Text="INFINITE DESKTOP COMPOSER" FontSize="11" FontWeight="Bold" Foreground="#526B92" />
         <TextBlock Text="Диагностика рабочего стола" FontSize="28" FontWeight="SemiBold" Margin="0,4,0,5" />
-        <TextBlock Text="Фаза 2 · Наблюдение окон и мониторов Windows" Foreground="#60718A" />
+        <TextBlock Text="Фаза 3 · Состояние, ввод и наблюдение Windows" Foreground="#60718A" />
       </StackPanel>
       <Button x:Name="RefreshButton" Grid.Column="1" Content="Обновить снимок" Click="OnRefreshClick" VerticalAlignment="Center"
               Padding="20,11" Foreground="White" Background="#285AC3" BorderThickness="0" Cursor="Hand" />
@@ -23,6 +23,24 @@
       <StackPanel>
         <TextBlock x:Name="SummaryText" Text="Ожидание первого снимка…" FontWeight="SemiBold" />
         <TextBlock Text="Кандидат — возможная цель будущего управления. Неизвестные обязательные сведения исключают окно." FontSize="12" Foreground="#566A88" Margin="0,4,0,0" />
+        <Separator Margin="0,9,0,8" Background="#CCD9ED" />
+        <WrapPanel VerticalAlignment="Center">
+          <TextBlock Text="Аварийная клавиша:" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <CheckBox x:Name="HotkeyControl" Content="Ctrl" IsChecked="True" VerticalAlignment="Center" Margin="0,0,8,0" />
+          <CheckBox x:Name="HotkeyAlt" Content="Alt" IsChecked="True" VerticalAlignment="Center" Margin="0,0,8,0" />
+          <CheckBox x:Name="HotkeyShift" Content="Shift" IsChecked="True" VerticalAlignment="Center" Margin="0,0,8,0" />
+          <ComboBox x:Name="HotkeyLetter" Width="52" Margin="0,0,12,0" />
+          <Button x:Name="StartInputButton" Content="Включить ввод" Click="OnStartInputClick" Padding="12,5" Margin="0,0,6,0" />
+          <Button x:Name="StopInputButton" Content="Остановить ввод" Click="OnStopInputClick" IsEnabled="False" Padding="12,5" Margin="0,0,12,0" />
+          <TextBlock x:Name="InputStatusText" Text="Ввод выключен" VerticalAlignment="Center" Foreground="#566A88" TextWrapping="Wrap" MaxWidth="580" />
+        </WrapPanel>
+        <WrapPanel Margin="0,8,0,0">
+          <TextBlock x:Name="ControlStateText" VerticalAlignment="Center" Margin="0,0,18,0" />
+          <Button x:Name="CancelInputButton" Content="Отмена" Click="OnCancelInputClick" Padding="10,4" Margin="0,0,6,0" />
+          <Button x:Name="RecoveryButton" Content="Recovery" Click="OnRecoveryClick" Padding="10,4" Margin="0,0,6,0" />
+          <Button x:Name="CompleteRecoveryButton" Content="Завершить Recovery" Click="OnCompleteRecoveryClick" IsEnabled="False" Padding="10,4" />
+        </WrapPanel>
+        <TextBlock Text="Alt + средняя кнопка: камера состояния. Recovery меняет только состояние; восстановление реальных окон — фаза 5." FontSize="12" Foreground="#566A88" TextWrapping="Wrap" Margin="0,6,0,0" />
       </StackPanel>
     </Border>
     <Border Grid.Row="2" Background="White" CornerRadius="7" BorderBrush="#E0E7F1" BorderThickness="1" Padding="1">

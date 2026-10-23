@@ -25,6 +25,7 @@ public partial class MainWindow : Window
         _catalog = catalog;
         _options = options;
         InitializeComponent();
+        InitializeControl();
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -32,6 +33,10 @@ public partial class MainWindow : Window
         await RefreshAsync();
         if (_options.SmokeTest && !_closed)
         {
+            if (_options.ControlSmoke)
+            {
+                await RunControlSmokeAsync();
+            }
             await SaveSmokeAndCloseAsync();
         }
     }
@@ -117,7 +122,10 @@ public partial class MainWindow : Window
             var meaningful = result is not null && result.Windows.Count > 0 && result.Monitors.Count > 0;
             var report = new
             {
-                schemaVersion = 1,
+                schemaVersion = 2,
+                inputStarted = _input.IsRunning,
+                controlSmokeRequested = _options.ControlSmoke,
+                controlSmoke = _controlSmoke,
                 capturedAtUtc = DateTimeOffset.UtcNow,
                 scanSucceeded = result is not null,
                 meaningfulRowsLoaded = meaningful,
@@ -164,7 +172,7 @@ public partial class MainWindow : Window
                 png.Save(stream);
             }
 
-            exitCode = meaningful ? 0 : 1;
+            exitCode = meaningful && (!_options.ControlSmoke || _controlSmoke?.Passed == true) && !_input.IsRunning ? 0 : 1;
         }
         catch (Exception)
         {
@@ -189,13 +197,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnClosing(object? sender, CancelEventArgs e)
-    {
-        _closed = true;
-        _lifetime.Cancel();
-        // Do not dispose CTS while the native worker may still register callbacks.
-        // It has the same process lifetime as this sole application window.
-    }
 }
 
 internal sealed class WindowRow(WindowDiagnostic window, bool redactTitle)

@@ -28,8 +28,11 @@ public partial class App : System.Windows.Application
     internal void FinishSmoke(int exitCode)
     {
         _smokeExitCode = exitCode;
-        Shutdown(exitCode);
+        // Closing is asynchronous: let the window stop native input and the command worker first.
+        MainWindow.Close();
     }
+
+    internal void MarkSmokeFailed() => _smokeExitCode = 1;
 
     protected override void OnExit(ExitEventArgs e)
     {
@@ -43,11 +46,12 @@ public partial class App : System.Windows.Application
     }
 }
 
-internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? ScreenshotPath)
+internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? ScreenshotPath, bool ControlSmoke = false)
 {
     public static HostOptions Parse(string[] args)
     {
         var smokeTest = false;
+        var controlSmoke = false;
         string? report = null;
         string? screenshot = null;
         for (var index = 0; index < args.Length; index++)
@@ -56,6 +60,9 @@ internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? S
             {
                 case "--smoke-test" when !smokeTest:
                     smokeTest = true;
+                    break;
+                case "--control-smoke" when !controlSmoke:
+                    controlSmoke = true;
                     break;
                 case "--report" when report is null && index + 1 < args.Length:
                     report = Path.GetFullPath(args[++index]);
@@ -68,13 +75,13 @@ internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? S
             }
         }
 
-        if (smokeTest != (report is not null && screenshot is not null)
+        if ((controlSmoke && !smokeTest) || smokeTest != (report is not null && screenshot is not null)
             || (!smokeTest && (report is not null || screenshot is not null))
             || (report is not null && string.Equals(report, screenshot, StringComparison.OrdinalIgnoreCase)))
         {
             throw new ArgumentException("Smoke requires separate --report and --screenshot paths.");
         }
 
-        return new HostOptions(smokeTest, report, screenshot);
+        return new HostOptions(smokeTest, report, screenshot, controlSmoke);
     }
 }

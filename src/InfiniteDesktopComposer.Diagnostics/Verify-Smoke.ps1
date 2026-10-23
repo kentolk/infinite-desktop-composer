@@ -1,10 +1,10 @@
 param(
     [string]$Executable = "$PSScriptRoot/bin/Release/net8.0-windows/InfiniteDesktopComposer.Diagnostics.exe",
-    [string]$OutputDirectory = "$PSScriptRoot/../../artifacts/phase2-host-smoke"
+    [string]$OutputDirectory = "$PSScriptRoot/../../artifacts/phase3-host-smoke"
 )
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $Executable)) { throw 'Diagnostics executable has not been built.' }
-foreach ($invalidArguments in @('--run-probes', '--smoke-test', '--report unused.json', '--smoke-test --smoke-test')) {
+foreach ($invalidArguments in @('--run-probes', '--smoke-test', '--report unused.json', '--smoke-test --smoke-test', '--control-smoke', '--control-smoke --report unused.json', '--smoke-test --control-smoke --control-smoke')) {
     $invalidProcess = Start-Process -FilePath $Executable -ArgumentList $invalidArguments -PassThru -WindowStyle Hidden
     if (-not $invalidProcess.WaitForExit(10000)) {
         $invalidProcess.Kill()
@@ -13,10 +13,14 @@ foreach ($invalidArguments in @('--run-probes', '--smoke-test', '--report unused
     if ($invalidProcess.ExitCode -ne 2) { throw "Invalid CLI requires exit 2: $invalidArguments" }
 }
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-$reportPath = [IO.Path]::GetFullPath((Join-Path $OutputDirectory 'summary.json'))
-$screenshotPath = [IO.Path]::GetFullPath((Join-Path $OutputDirectory 'host.png'))
+foreach ($controlMode in @($false, $true)) {
+$prefix = if ($controlMode) { 'control-' } else { '' }
+$reportPath = [IO.Path]::GetFullPath((Join-Path $OutputDirectory ($prefix + 'summary.json')))
+$screenshotPath = [IO.Path]::GetFullPath((Join-Path $OutputDirectory ($prefix + 'host.png')))
 $startedAt = [DateTime]::UtcNow
-$process = Start-Process -FilePath $Executable -ArgumentList @('--smoke-test', '--report', "`"$reportPath`"", '--screenshot', "`"$screenshotPath`"") -PassThru -WindowStyle Hidden
+$smokeArguments = @('--smoke-test', '--report', "`"$reportPath`"", '--screenshot', "`"$screenshotPath`"")
+if ($controlMode) { $smokeArguments += '--control-smoke' }
+$process = Start-Process -FilePath $Executable -ArgumentList $smokeArguments -PassThru -WindowStyle Hidden
 if (-not $process.WaitForExit(30000)) {
     $process.Kill()
     throw 'Diagnostics smoke timed out after 30 seconds.'
@@ -29,4 +33,14 @@ if ((Get-Item -LiteralPath $screenshotPath).LastWriteTimeUtc -lt $startedAt) { t
 $png = [IO.File]::ReadAllBytes($screenshotPath)
 if ($png.Length -lt 1024 -or ($png[0..7] -join ',') -ne '137,80,78,71,13,10,26,10') { throw 'Screenshot is not a meaningful PNG.' }
 if ((Get-Content -LiteralPath $reportPath -Raw) -match '"title"\s*:') { throw 'Smoke report must not contain user window titles.' }
-"Smoke passed: $($report.windowCount) windows, $($report.monitorCount) monitors; $($png.Length) screenshot bytes."
+if ($report.inputStarted) { throw 'Smoke must leave global input disabled.' }
+if ($controlMode) {
+    if (-not $report.controlSmokeRequested -or -not $report.controlSmoke.Passed -or -not $report.controlSmoke.RecoveryCancelledOperation -or $report.controlSmoke.InputRunning) { throw 'Control smoke failed its real state/token evidence.' }
+    $steps = @($report.controlSmoke.Observations)
+    if ($steps.Count -ne 8 -or ($steps | Where-Object Step -eq 'end-final-absolute').CameraX -ne -50 -or ($steps | Where-Object Step -eq 'end-final-absolute').CameraY -ne -60) { throw 'Control smoke has incorrect final camera evidence.' }
+    if (($steps | Where-Object Step -eq 'cancel-overview').LastCancellation -ne 'User' -or ($steps | Where-Object Step -eq 'recovery').Mode -ne 'Recovery' -or ($steps | Select-Object -Last 1).Mode -ne 'Normal') { throw 'Control smoke has incorrect mode/cancellation evidence.' }
+    $coalescing = $report.controlSmoke.RenderCoalescing
+    if (-not $coalescing.Passed -or $coalescing.StateUpdates -lt 500 -or $coalescing.MaximumPendingUiActions -ne 1 -or $coalescing.ScheduledUiActions -ne 2 -or $coalescing.RenderedSnapshots -ne 2 -or $coalescing.RenderedVersion -ne $coalescing.LatestStateVersion -or -not $coalescing.RescheduledPublicationDuringDrain) { throw 'State rendering did not coalesce delayed UI work or lost its final update.' }
+}
+"Smoke passed (control=$controlMode): $($report.windowCount) windows, $($report.monitorCount) monitors; $($png.Length) screenshot bytes."
+}
