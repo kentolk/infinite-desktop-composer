@@ -1,0 +1,32 @@
+namespace InfiniteDesktopComposer.Domain;
+
+/// <summary>Separate immutable Overview layout. Editing a draft never applies HWND changes or mutates its source.</summary>
+public sealed class OverviewDraft
+{
+    public OverviewDraft(WorkspaceSession source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        Source = source;
+        Layout = new WorkspaceSession(source.Workspace, source.Camera, source.Windows, source.Mode);
+    }
+
+    private OverviewDraft(WorkspaceSession source, WorkspaceSession layout)
+    {
+        Source = source;
+        Layout = layout;
+    }
+
+    public WorkspaceSession Source { get; }
+    public WorkspaceSession Layout { get; }
+
+    public OverviewDraft WithWindowBounds(Guid windowId, VirtualRect bounds)
+    {
+        Guard.Id(windowId, nameof(windowId));
+        ArgumentNullException.ThrowIfNull(bounds);
+        var window = Layout.Windows.SingleOrDefault(w => w.Id == windowId)
+            ?? throw new KeyNotFoundException("The window does not belong to this draft.");
+        return new(Source, Layout.WithWindow(window.Move(bounds)));
+    }
+
+    public OverviewDraft WithCamera(CameraState camera) => new(Source, Layout.WithCamera(camera));
+}
