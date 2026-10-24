@@ -1,0 +1,162 @@
+using InfiniteDesktopComposer.Application.Control;
+using InfiniteDesktopComposer.Application.Diagnostics;
+using InfiniteDesktopComposer.Application.Management;
+using InfiniteDesktopComposer.Domain;
+using InfiniteDesktopComposer.Infrastructure.Windows.Management;
+using InfiniteDesktopComposer.Infrastructure.Windows.Persistence;
+using System.IO;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace InfiniteDesktopComposer.Diagnostics;
+
+public partial class MainWindow
+{
+    private WindowManagementEngine? _management;
+    private bool _managementBusy;
+    private bool _managementCleanupFailed;
+    private int _recoveryScheduled;
+    private int _recoverySignalScheduled;
+    private int _managementRenderScheduled;
+    private readonly object _managementRenderGate = new();
+    private ManagementSnapshot? _pendingManagementSnapshot;
+
+    private async Task InitializeManagementAsync(string? isolatedPath = null)
+    {
+        if (_options.SmokeTest && !_options.MovementSmoke) return;
+        try
+        {
+            var path = isolatedPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "InfiniteDesktopComposer", "recovery-v1.json");
+            _management = new WindowManagementEngine(_controller, _store,
+                new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId)), new AtomicFileRecoveryJournal(path));
+            _management.Changed += OnManagementChanged;
+            await _management.InitializeAsync();
+            if (!_closed) RenderManagement(_management.Snapshot);
+        }
+        catch (Exception exception)
+        {
+            if (!_closed) ManagementStatusText.Text = $"Управление недоступно: {exception.GetType().Name}: {exception.Message}";
+        }
+        SetManagementControls();
+    }
+
+    private void OnManagementChanged(object? sender, ManagementSnapshot snapshot)
+    {
+        lock (_managementRenderGate) _pendingManagementSnapshot = snapshot;
+        if (Interlocked.Exchange(ref _managementRenderScheduled, 1) != 0) return;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.DataBind, new Action(() =>
+        {
+            ManagementSnapshot? latest;
+            lock (_managementRenderGate)
+            {
+                latest = _pendingManagementSnapshot;
+                _pendingManagementSnapshot = null;
+                Interlocked.Exchange(ref _managementRenderScheduled, 0);
+            }
+            // Read live engine state: asynchronous publications can arrive out of order.
+            if (!_closed && latest is not null) RenderManagement(_management?.Snapshot ?? latest);
+        }));
+    }
+
+    private void RenderManagement(ManagementSnapshot snapshot)
+    {
+        ManagementStatusText.Text = $"{snapshot.State} · Ожидают восстановления: {snapshot.PendingRecoveryCount} · {snapshot.Message}";
+        var selectedId = (ManagedWindowsList.SelectedItem as ManagedRow)?.Id;
+        ManagedWindowsList.ItemsSource = _store.Snapshot.Session.Windows
+            .Where(window => snapshot.ManagedWindowIds.Contains(window.Id))
+            .Select(window => new ManagedRow(window.Id, $"{window.Id.ToString()[..8]} · {window.MatchRule.ExecutablePath} · {(window.PinState is null ? "свободно" : "закреплено")}")).ToArray();
+        ManagedWindowsList.SelectedItem = ManagedWindowsList.Items.Cast<ManagedRow>().FirstOrDefault(row => row.Id == selectedId);
+        ShowManagementResults(snapshot.Results);
+        SetManagementControls();
+    }
+
+    private void ShowManagementResults(IEnumerable<MotionResult> results) =>
+        ManagementResultsText.Text = string.Join(" · ", results.Select(result => $"{result.WindowId.ToString()[..8]}: {result.Outcome} {result.Message}"));
+
+    private void SetManagementControls()
+    {
+        if (ManageSelectedButton is null) return;
+        var active = !_closed && !_managementBusy && !_options.SmokeTest && _management?.Snapshot.State is ManagementState.Ready or ManagementState.Managing
+            && _controller.Snapshot.Mode == ComposerMode.Normal;
+        ManageSelectedButton.IsEnabled = active;
+        PinSelectedButton.IsEnabled = UnpinSelectedButton.IsEnabled = active && ManagedWindowsList.SelectedItem is ManagedRow;
+        RestoreManagedButton.IsEnabled = !_closed && !_managementBusy && !_options.SmokeTest && RecoveryUiPolicy.CanRestore(_management?.Snapshot);
+    }
+
+    private async void OnManageSelectedClick(object sender, RoutedEventArgs e)
+    {
+        if (_management is null || _managementBusy || _closed) return;
+        var selections = WindowsGrid.SelectedItems.Cast<WindowRow>().Where(row => row.IsCandidate)
+            .Select(row => row.Selection).Where(selection => selection is not null).Cast<WindowSelection>().ToArray();
+        if (selections.Length == 0) { ManagementStatusText.Text = "Выберите строки подходящих окон (Ctrl для нескольких)."; return; }
+        _managementBusy = true; SetManagementControls();
+        IReadOnlyList<MotionResult>? results = null;
+        try { results = await _management.ManageAsync(selections); }
+        catch (Exception exception) { if (!_closed) ManagementStatusText.Text = exception.Message; }
+        finally { _managementBusy = false; if (!_closed) { RenderManagement(_management.Snapshot); if (results is not null) ShowManagementResults(results); } }
+    }
+
+    private async Task SetSelectedPinAsync(bool pinned)
+    {
+        if (_management is null || _managementBusy || _closed || ManagedWindowsList.SelectedItem is not ManagedRow row) return;
+        _managementBusy = true; SetManagementControls();
+        MotionResult? result = null;
+        try { result = await _management.SetPinnedAsync(row.Id, pinned); }
+        catch (Exception exception) { if (!_closed) ManagementStatusText.Text = exception.Message; }
+        finally { _managementBusy = false; if (!_closed) { RenderManagement(_management.Snapshot); if (result is not null) ShowManagementResults([result]); } }
+    }
+    private async void OnPinSelectedClick(object sender, RoutedEventArgs e) => await SetSelectedPinAsync(true);
+    private async void OnUnpinSelectedClick(object sender, RoutedEventArgs e) => await SetSelectedPinAsync(false);
+    private void OnManagedSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => SetManagementControls();
+
+    private async void OnRestoreManagedClick(object sender, RoutedEventArgs e)
+    {
+        if (_management is null || _closed || _managementBusy) return;
+        var startup = _management.Snapshot.State == ManagementState.RecoveryRequired;
+        if (startup && MessageBox.Show(this, $"В журнале {_management.Snapshot.PendingRecoveryCount} окон предыдущего запуска. Восстановить их исходные позиции?",
+            "Восстановление после перезапуска", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        _managementBusy = true; SetManagementControls();
+        try { _commandSink.RequestRecovery(); await _management.RestoreAsync(startup); }
+        catch (Exception exception) { if (!_closed) ManagementStatusText.Text = exception.Message; }
+        finally { _managementBusy = false; if (!_closed) RenderManagement(_management.Snapshot); }
+    }
+
+    // Native callbacks only latch and post this coalesced signal. Dispatcher/native/journal
+    // work begins on a worker, never in the low-level hook producer's call stack.
+    private void SignalManagedRecovery()
+    {
+        if (Interlocked.Exchange(ref _recoverySignalScheduled, 1) != 0) return;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try { QueueManagedRecovery(); }
+            finally { Interlocked.Exchange(ref _recoverySignalScheduled, 0); }
+        });
+    }
+
+    private void QueueManagedRecovery()
+    {
+        if (_closed || Interlocked.Exchange(ref _recoveryScheduled, 1) != 0) return;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(async () =>
+        {
+            try { if (!_closed && _management is not null) await _management.RestoreAsync(); }
+            catch (Exception exception) { if (!_closed) ManagementStatusText.Text = exception.Message; }
+            finally { Interlocked.Exchange(ref _recoveryScheduled, 0); }
+        }));
+    }
+
+    private async Task CloseManagementAsync()
+    {
+        if (_management is null) return;
+        _management.Changed -= OnManagementChanged;
+        try { _management.RequestRecovery(); await _management.DisposeAsync(); }
+        catch (Exception exception)
+        {
+            _managementCleanupFailed = true;
+            ManagementStatusText.Text = $"Восстановление не подтверждено: {exception.Message}. Журнал сохранён.";
+            if (_options.SmokeTest) ((App)System.Windows.Application.Current).MarkSmokeFailed();
+        }
+    }
+}
+
+internal sealed record ManagedRow(Guid Id, string Label);

@@ -14,7 +14,7 @@
       <StackPanel>
         <TextBlock Text="INFINITE DESKTOP COMPOSER" FontSize="11" FontWeight="Bold" Foreground="#526B92" />
         <TextBlock Text="Диагностика рабочего стола" FontSize="28" FontWeight="SemiBold" Margin="0,4,0,5" />
-        <TextBlock Text="Фаза 4 · Координаты, DPI и наблюдение Windows" Foreground="#60718A" />
+        <TextBlock Text="Фаза 5 · Управление выбранными окнами и восстановление" Foreground="#60718A" />
       </StackPanel>
       <Button x:Name="RefreshButton" Grid.Column="1" Content="Обновить снимок" Click="OnRefreshClick" VerticalAlignment="Center"
               Padding="20,11" Foreground="White" Background="#285AC3" BorderThickness="0" Cursor="Hand" />
@@ -22,7 +22,7 @@
     <Border Grid.Row="1" Background="#E7EEF9" CornerRadius="7" Padding="14,10" Margin="0,18,0,14">
       <StackPanel>
         <TextBlock x:Name="SummaryText" Text="Ожидание первого снимка…" FontWeight="SemiBold" />
-        <TextBlock Text="Кандидат — возможная цель будущего управления. Неизвестные обязательные сведения исключают окно." FontSize="12" Foreground="#566A88" Margin="0,4,0,0" />
+        <TextBlock Text="Кандидат — окно, которое можно явно выбрать для управления. Неизвестные обязательные сведения исключают окно." FontSize="12" Foreground="#566A88" Margin="0,4,0,0" />
         <TextBlock x:Name="GeometryText" FontSize="12" Foreground="#566A88" Margin="0,4,0,0" TextWrapping="Wrap" />
         <Separator Margin="0,9,0,8" Background="#CCD9ED" />
         <WrapPanel VerticalAlignment="Center">
@@ -41,11 +41,19 @@
           <Button x:Name="RecoveryButton" Content="Recovery" Click="OnRecoveryClick" Padding="10,4" Margin="0,0,6,0" />
           <Button x:Name="CompleteRecoveryButton" Content="Завершить Recovery" Click="OnCompleteRecoveryClick" IsEnabled="False" Padding="10,4" />
         </WrapPanel>
-        <TextBlock Text="Alt + средняя кнопка: камера состояния. Recovery меняет только состояние; восстановление реальных окон — фаза 5." FontSize="12" Foreground="#566A88" TextWrapping="Wrap" Margin="0,6,0,0" />
+        <WrapPanel Margin="0,8,0,0">
+          <Button x:Name="ManageSelectedButton" Content="Управлять выбранными" Click="OnManageSelectedClick" IsEnabled="False" Padding="10,4" Margin="0,0,8,0" />
+          <ComboBox x:Name="ManagedWindowsList" DisplayMemberPath="Label" Width="330" SelectionChanged="OnManagedSelectionChanged" Margin="0,0,8,0" />
+          <Button x:Name="PinSelectedButton" Content="Закрепить" Click="OnPinSelectedClick" IsEnabled="False" Padding="10,4" Margin="0,0,6,0" />
+          <Button x:Name="UnpinSelectedButton" Content="Открепить" Click="OnUnpinSelectedClick" IsEnabled="False" Padding="10,4" Margin="0,0,6,0" />
+          <Button x:Name="RestoreManagedButton" Content="Восстановить / повторить" Click="OnRestoreManagedClick" IsEnabled="False" Padding="10,4" />
+        </WrapPanel>
+        <TextBlock x:Name="ManagementStatusText" Text="Управление выключено; выберите окна явно." TextWrapping="Wrap" Margin="0,5,0,0" />
+        <TextBlock x:Name="ManagementResultsText" TextWrapping="Wrap" MaxHeight="42" Foreground="#566A88" />        <TextBlock Text="Alt + средняя кнопка: перемещение выбранных окон. Recovery восстанавливает исходные позиции; ввод по умолчанию выключен." FontSize="12" Foreground="#566A88" TextWrapping="Wrap" Margin="0,6,0,0" />
       </StackPanel>
     </Border>
     <Border Grid.Row="2" Background="White" CornerRadius="7" BorderBrush="#E0E7F1" BorderThickness="1" Padding="1">
-      <DataGrid x:Name="WindowsGrid" FrozenColumnCount="2" SelectionMode="Single" SelectionUnit="FullRow">
+      <DataGrid x:Name="WindowsGrid" FrozenColumnCount="2" SelectionMode="Extended" SelectionUnit="FullRow">
         <DataGrid.Columns>
           <DataGridTemplateColumn Header="Статус" Width="103" SortMemberPath="IsCandidate">
             <DataGridTemplateColumn.CellTemplate><DataTemplate>

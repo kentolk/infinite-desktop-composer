@@ -18,6 +18,7 @@ public partial class MainWindow
         new CameraState(new VirtualPoint(0, 0), 1), Array.Empty<WindowPlacement>()));
     private ComposerController _controller = null!;
     private ComposerCommandPump _pump = null!;
+    private IComposerCommandSink _commandSink = null!;
     private IGlobalInputSource _input = null!;
     private SnapshotRenderQueue _renderQueue = null!;
     private readonly SemaphoreSlim _inputLifecycle = new(1, 1);
@@ -31,7 +32,8 @@ public partial class MainWindow
     {
         _controller = new ComposerController(_store);
         _pump = new ComposerCommandPump(_controller);
-        _input = new WindowsGlobalInputSource(_pump);
+        _commandSink = new RecoveryCommandSink(_pump, () => _management?.RequestRecovery(), SignalManagedRecovery);
+        _input = new WindowsGlobalInputSource(_commandSink);
         _renderQueue = new SnapshotRenderQueue(
             action => { _ = Dispatcher.BeginInvoke(DispatcherPriority.DataBind, action); }, RenderSnapshot);
         _store.Changed += OnComposerChanged;
@@ -58,6 +60,8 @@ public partial class MainWindow
     {
         // Never run view code in the controller/native producer call stack.
         _renderQueue.Publish(snapshot);
+        if (snapshot.Mode == ComposerMode.Recovery && _management is not null)
+            QueueManagedRecovery();
     }
 
     private void RenderSnapshot(ComposerSnapshot snapshot)
@@ -69,7 +73,8 @@ public partial class MainWindow
         ControlStateText.Text = string.Create(CultureInfo.InvariantCulture,
             $"Режим: {snapshot.Mode} · Камера: {camera.Position.X:0.##}, {camera.Position.Y:0.##} · Масштаб: {camera.Zoom:0.##} · Отмена: {snapshot.LastCancellation?.ToString() ?? "—"}");
         RenderGeometry(camera);
-        CompleteRecoveryButton.IsEnabled = !_options.SmokeTest && snapshot.Mode == ComposerMode.Recovery;
+        CompleteRecoveryButton.IsEnabled = false; // Only the engine acknowledges durable recovery.
+        SetManagementControls();
     }
 
     private void SetInputControls()
@@ -140,11 +145,10 @@ public partial class MainWindow
     }
 
     private void OnCancelInputClick(object sender, RoutedEventArgs e) => _pump.RequestCancel(InputCancelReason.User);
-    private void OnRecoveryClick(object sender, RoutedEventArgs e) => _pump.RequestRecovery();
+    private void OnRecoveryClick(object sender, RoutedEventArgs e) => _commandSink.RequestRecovery();
     private void OnCompleteRecoveryClick(object sender, RoutedEventArgs e)
     {
-        if (!_pump.TryPost(new CompleteRecovery()))
-            InputStatusText.Text = "Очередь занята; повторите завершение Recovery.";
+        QueueManagedRecovery();
     }
 
     private async void OnClosing(object? sender, CancelEventArgs e)
@@ -176,6 +180,7 @@ public partial class MainWindow
         finally
         {
             _inputLifecycle.Release();
+            await CloseManagementAsync();
             try { await _pump.DisposeAsync(); }
             catch (Exception)
             {

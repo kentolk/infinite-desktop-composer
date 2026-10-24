@@ -31,6 +31,7 @@ public partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         await RefreshAsync();
+        if (!_options.SmokeTest) await InitializeManagementAsync();
         if (_options.SmokeTest && !_closed)
         {
             if (_options.ControlSmoke)
@@ -38,6 +39,7 @@ public partial class MainWindow : Window
                 await RunControlSmokeAsync();
             }
             if (_options.GeometrySmoke) await RunGeometrySmokeAsync();
+            if (_options.MovementSmoke) await RunMovementSmokeAsync();
             await SaveSmokeAndCloseAsync();
         }
     }
@@ -125,6 +127,8 @@ public partial class MainWindow : Window
             var report = new
             {
                 schemaVersion = 3,
+                movementSmokeRequested = _options.MovementSmoke,
+                movementSmoke = _movementSmoke,
                 geometrySmokeRequested = _options.GeometrySmoke,
                 geometrySmoke = _geometrySmoke,
                 inputStarted = _input.IsRunning,
@@ -178,7 +182,7 @@ public partial class MainWindow : Window
                 png.Save(stream);
             }
 
-            exitCode = meaningful && (!_options.ControlSmoke || _controlSmoke?.Passed == true) && (!_options.GeometrySmoke || _geometrySmoke?.Passed == true) && !_input.IsRunning ? 0 : 1;
+            exitCode = meaningful && (!_options.ControlSmoke || _controlSmoke?.Passed == true) && (!_options.GeometrySmoke || _geometrySmoke?.Passed == true) && (!_options.MovementSmoke || _movementSmoke?.Passed == true) && !_input.IsRunning ? 0 : 1;
         }
         catch (Exception)
         {
@@ -207,6 +211,8 @@ public partial class MainWindow : Window
 
 internal sealed class WindowRow(WindowDiagnostic window, bool redactTitle)
 {
+    public InfiniteDesktopComposer.Application.Management.WindowSelection? Selection => IsCandidate && !string.IsNullOrWhiteSpace(Facts.ExecutablePath)
+        ? new((long)Facts.Handle, Facts.ProcessId, Facts.ExecutablePath, Facts.ClassName) : null;
     private WindowFacts Facts => window.Facts;
     public bool IsCandidate => window.Decision.IsCandidate;
     public string Status => IsCandidate ? "Кандидат" : "Исключено";

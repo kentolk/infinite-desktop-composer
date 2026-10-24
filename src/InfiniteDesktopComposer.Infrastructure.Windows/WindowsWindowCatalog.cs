@@ -8,6 +8,12 @@ namespace InfiniteDesktopComposer.Infrastructure.Windows;
 
 public sealed class WindowsWindowCatalog : IWindowCatalog
 {
+    /// <summary>Fresh production security/classification probe for one HWND; never grants mutation permission.</summary>
+    public WindowDiagnostic? Inspect(nint handle, DiagnosticOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return new ScanContext(options, CancellationToken.None).Run(handle).Windows.SingleOrDefault();
+    }
     /// <summary>
     /// Reads a desktop snapshot. Windows may disappear at any point; each failed probe is retained.
     /// Native outer rectangles are read under a temporary per-monitor-v2 context on this thread.
@@ -35,7 +41,7 @@ public sealed class WindowsWindowCatalog : IWindowCatalog
         private uint? currentIntegrity;
         private bool physicalGeometry;
 
-        internal WindowScanResult Run()
+        internal WindowScanResult Run(nint? target = null)
         {
             // This changes only the scanner thread's coordinate interpretation and is restored.
             var previousDpi = NativeMethods.SetThreadDpiAwarenessContext(-4);
@@ -47,6 +53,14 @@ public sealed class WindowsWindowCatalog : IWindowCatalog
                 {
                     if (current.IsInvalid) Failure(null, "OpenProcess(current)");
                     else currentIntegrity = ReadIntegrity(current, null);
+                }
+
+                if (target is { } single)
+                {
+                    try { ReadWindow(single); }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    { failures.Add(new ProbeFailure(single, "ReadWindow", null, exception.Message)); }
+                    return new WindowScanResult(windows, monitors, failures);
                 }
 
                 NativeMethods.WindowCallback windowCallback = (window, _) =>

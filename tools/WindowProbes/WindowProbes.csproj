@@ -6,4 +6,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <StartupObject>InfiniteDesktopComposer.WindowProbes.Program</StartupObject>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/InfiniteDesktopComposer.Infrastructure.Windows/InfiniteDesktopComposer.Infrastructure.Windows.csproj" />
+  </ItemGroup>
 </Project>

@@ -43,6 +43,19 @@ public sealed class ComposerController : IDisposable
             Guid? newOperation = null;
             switch (command)
             {
+                case ReplaceManagedWindows replace:
+                    if (before.Version != replace.ExpectedVersion || session.Workspace.Id != replace.WorkspaceId || before.Mode is ComposerMode.Overview or ComposerMode.Recovery)
+                        return Reject("Stale or blocked management replacement.", before);
+                    try { session = new(session.Workspace, session.Camera, replace.Windows, session.Mode); }
+                    catch (ArgumentException) { return Reject("Invalid managed windows.", before); }
+                    break;
+                case FinishManagedRecovery finish:
+                    if (before.Version != finish.ExpectedVersion || session.Workspace.Id != finish.WorkspaceId || before.Mode != ComposerMode.Recovery || finish.OriginalCamera is null)
+                        return Reject("Stale or inactive managed recovery.", before);
+                    session = new(session.Workspace, finish.OriginalCamera, [], ComposerMode.Normal);
+                    draft = null;
+                    replaceOperation = true;
+                    break;
                 case BeginPan begin:
                     if (before.Mode is ComposerMode.Overview or ComposerMode.Recovery)
                         return Reject("Pan is blocked in the current mode.", before);

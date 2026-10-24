@@ -46,13 +46,15 @@ public partial class App : System.Windows.Application
     }
 }
 
-internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? ScreenshotPath, bool ControlSmoke = false, bool GeometrySmoke = false)
+internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? ScreenshotPath, bool ControlSmoke = false, bool GeometrySmoke = false, bool MovementSmoke = false, string? FixtureExecutable = null)
 {
     public static HostOptions Parse(string[] args)
     {
         var smokeTest = false;
         var controlSmoke = false;
         var geometrySmoke = false;
+        var movementSmoke = false;
+        string? fixture = null;
         string? report = null;
         string? screenshot = null;
         for (var index = 0; index < args.Length; index++)
@@ -68,6 +70,12 @@ internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? S
                 case "--geometry-smoke" when !geometrySmoke:
                     geometrySmoke = true;
                     break;
+                case "--movement-smoke" when !movementSmoke:
+                    movementSmoke = true;
+                    break;
+                case "--fixture-executable" when fixture is null && index + 1 < args.Length:
+                    fixture = Path.GetFullPath(args[++index]);
+                    break;
                 case "--report" when report is null && index + 1 < args.Length:
                     report = Path.GetFullPath(args[++index]);
                     break;
@@ -79,13 +87,15 @@ internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? S
             }
         }
 
-        if (((controlSmoke || geometrySmoke) && !smokeTest) || (controlSmoke && geometrySmoke) || smokeTest != (report is not null && screenshot is not null)
+        if (((controlSmoke || geometrySmoke || movementSmoke) && !smokeTest) || (new[] {controlSmoke, geometrySmoke, movementSmoke}.Count(value => value) > 1)
+            || movementSmoke != (fixture is not null) || (fixture is not null && !File.Exists(fixture))
+            || smokeTest != (report is not null && screenshot is not null)
             || (!smokeTest && (report is not null || screenshot is not null))
             || (report is not null && string.Equals(report, screenshot, StringComparison.OrdinalIgnoreCase)))
         {
             throw new ArgumentException("Smoke requires separate --report and --screenshot paths.");
         }
 
-        return new HostOptions(smokeTest, report, screenshot, controlSmoke, geometrySmoke);
+        return new HostOptions(smokeTest, report, screenshot, controlSmoke, geometrySmoke, movementSmoke, fixture);
     }
 }

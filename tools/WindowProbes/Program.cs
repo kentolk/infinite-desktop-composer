@@ -14,6 +14,8 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--fixture-server", StringComparer.Ordinal)) return FixtureServer.Run(args);
+        if (args.Contains("--movement-crash-driver", StringComparer.Ordinal)) return MovementCrashDriver.Run(args).GetAwaiter().GetResult();
         if (!TryArguments(args, out var chromium, out var report)) return 2;
         var application = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Startup += async (_, _) =>

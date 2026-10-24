@@ -16,5 +16,6 @@
     <ProjectReference Include="../../src/InfiniteDesktopComposer.Domain/InfiniteDesktopComposer.Domain.csproj" />
     <ProjectReference Include="../../src/InfiniteDesktopComposer.Application/InfiniteDesktopComposer.Application.csproj" />
     <Using Include="Xunit" />
+    <Compile Include="../../src/InfiniteDesktopComposer.Diagnostics/RecoveryCommandSink.cs" Link="Host/RecoveryCommandSink.cs" />
   </ItemGroup>
 </Project>

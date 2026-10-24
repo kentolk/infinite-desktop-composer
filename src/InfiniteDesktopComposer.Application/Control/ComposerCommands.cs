@@ -14,6 +14,19 @@ public sealed record CancelInput(InputCancelReason Reason) : ComposerCommand;
 public sealed record RequestRecovery : ComposerCommand;
 public sealed record CompleteRecovery : ComposerCommand;
 public sealed record SwitchWorkspace(WorkspaceSession Session) : ComposerCommand;
+public sealed record ReplaceManagedWindows : ComposerCommand
+{
+    public ReplaceManagedWindows(long ExpectedVersion, Guid WorkspaceId, IReadOnlyList<WindowPlacement> Windows)
+    {
+        ArgumentNullException.ThrowIfNull(Windows);
+        this.ExpectedVersion = ExpectedVersion; this.WorkspaceId = WorkspaceId;
+        this.Windows = Array.AsReadOnly(Windows.ToArray());
+    }
+    public long ExpectedVersion { get; }
+    public Guid WorkspaceId { get; }
+    public IReadOnlyList<WindowPlacement> Windows { get; }
+}
+public sealed record FinishManagedRecovery(long ExpectedVersion, Guid WorkspaceId, CameraState OriginalCamera) : ComposerCommand;
 
 /// <summary>Immutable runtime state; Mode has one authority in Session.</summary>
 public sealed record ComposerSnapshot(long Version, WorkspaceSession Session, OverviewDraft? Draft,
