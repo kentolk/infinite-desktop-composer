@@ -14,7 +14,7 @@
       <StackPanel>
         <TextBlock Text="INFINITE DESKTOP COMPOSER" FontSize="11" FontWeight="Bold" Foreground="#526B92" />
         <TextBlock Text="Диагностика рабочего стола" FontSize="28" FontWeight="SemiBold" Margin="0,4,0,5" />
-        <TextBlock Text="Фаза 3 · Состояние, ввод и наблюдение Windows" Foreground="#60718A" />
+        <TextBlock Text="Фаза 4 · Координаты, DPI и наблюдение Windows" Foreground="#60718A" />
       </StackPanel>
       <Button x:Name="RefreshButton" Grid.Column="1" Content="Обновить снимок" Click="OnRefreshClick" VerticalAlignment="Center"
               Padding="20,11" Foreground="White" Background="#285AC3" BorderThickness="0" Cursor="Hand" />
@@ -23,6 +23,7 @@
       <StackPanel>
         <TextBlock x:Name="SummaryText" Text="Ожидание первого снимка…" FontWeight="SemiBold" />
         <TextBlock Text="Кандидат — возможная цель будущего управления. Неизвестные обязательные сведения исключают окно." FontSize="12" Foreground="#566A88" Margin="0,4,0,0" />
+        <TextBlock x:Name="GeometryText" FontSize="12" Foreground="#566A88" Margin="0,4,0,0" TextWrapping="Wrap" />
         <Separator Margin="0,9,0,8" Background="#CCD9ED" />
         <WrapPanel VerticalAlignment="Center">
           <TextBlock Text="Аварийная клавиша:" VerticalAlignment="Center" Margin="0,0,10,0" />
@@ -79,6 +80,7 @@
           <DataGridTextColumn Header="Основной" Binding="{Binding Primary}" Width="100" />
           <DataGridTextColumn Header="Границы · px" Binding="{Binding Bounds}" Width="240" />
           <DataGridTextColumn Header="Рабочая область · px" Binding="{Binding WorkArea}" Width="240" />
+          <DataGridTextColumn Header="DPI монитора" Binding="{Binding Dpi}" Width="120" />
           <DataGridTextColumn Header="Постоянный идентификатор" Binding="{Binding PersistentDeviceId}" Width="*" />
         </DataGrid.Columns>
       </DataGrid>

@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace InfiniteDesktopComposer.Infrastructure.Windows;
 
-// Read-only declarations. No API capable of moving/hiding/changing user HWNDs belongs here.
+// Observation declarations; Create/Destroy are exclusively for the owned hidden DPI probe.
 internal static class NativeMethods
 {
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -24,6 +24,14 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] internal string Device;
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern nint CreateWindowExW(uint extendedStyle, string className, string title, uint style,
+        int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool DestroyWindow(nint window);
+    [DllImport("user32.dll")]
+    internal static extern nint MonitorFromWindow(nint window, uint flags);
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool EnumWindows(WindowCallback callback, nint parameter);

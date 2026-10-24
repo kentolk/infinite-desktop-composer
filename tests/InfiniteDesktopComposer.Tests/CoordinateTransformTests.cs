@@ -127,4 +127,3 @@ public sealed class CoordinateTransformTests
         Assert.Throws<ArgumentNullException>(() => CoordinateTransform.TryScreenRectToWorld(screenRect, camera, null!, out _));
     }
 }
-

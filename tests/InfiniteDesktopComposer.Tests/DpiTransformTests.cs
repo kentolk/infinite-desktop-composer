@@ -80,4 +80,3 @@ public sealed class DpiTransformTests
         Assert.Throws<ArgumentNullException>(() => DpiTransform.TryToPixels(new(0, 0), origin, null!, out _));
     }
 }
-

@@ -46,12 +46,13 @@ public partial class App : System.Windows.Application
     }
 }
 
-internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? ScreenshotPath, bool ControlSmoke = false)
+internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? ScreenshotPath, bool ControlSmoke = false, bool GeometrySmoke = false)
 {
     public static HostOptions Parse(string[] args)
     {
         var smokeTest = false;
         var controlSmoke = false;
+        var geometrySmoke = false;
         string? report = null;
         string? screenshot = null;
         for (var index = 0; index < args.Length; index++)
@@ -64,6 +65,9 @@ internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? S
                 case "--control-smoke" when !controlSmoke:
                     controlSmoke = true;
                     break;
+                case "--geometry-smoke" when !geometrySmoke:
+                    geometrySmoke = true;
+                    break;
                 case "--report" when report is null && index + 1 < args.Length:
                     report = Path.GetFullPath(args[++index]);
                     break;
@@ -75,13 +79,13 @@ internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? S
             }
         }
 
-        if ((controlSmoke && !smokeTest) || smokeTest != (report is not null && screenshot is not null)
+        if (((controlSmoke || geometrySmoke) && !smokeTest) || (controlSmoke && geometrySmoke) || smokeTest != (report is not null && screenshot is not null)
             || (!smokeTest && (report is not null || screenshot is not null))
             || (report is not null && string.Equals(report, screenshot, StringComparison.OrdinalIgnoreCase)))
         {
             throw new ArgumentException("Smoke requires separate --report and --screenshot paths.");
         }
 
-        return new HostOptions(smokeTest, report, screenshot, controlSmoke);
+        return new HostOptions(smokeTest, report, screenshot, controlSmoke, geometrySmoke);
     }
 }

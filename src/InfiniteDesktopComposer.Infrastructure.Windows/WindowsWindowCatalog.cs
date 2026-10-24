@@ -72,9 +72,12 @@ public sealed class WindowsWindowCatalog : IWindowCatalog
                     {
                         var information = new NativeMethods.MonitorInfo { Size = (uint)Marshal.SizeOf<NativeMethods.MonitorInfo>(), Device = "" };
                         if (NativeMethods.GetMonitorInfoW(monitor, ref information))
+                        {
+                            var dpi = Coordinates.MonitorDpiProbe.Measure(monitor, information.Monitor, failures);
                             // DISPLAYn and HMONITOR are session/runtime identifiers, never persistent IDs.
                             monitors.Add(new MonitorDiagnostic(monitor, information.Device,
-                                ToPixelRect(information.Monitor), ToPixelRect(information.Work), (information.Flags & 1) != 0));
+                                ToPixelRect(information.Monitor), ToPixelRect(information.Work), (information.Flags & 1) != 0, EffectiveDpiX: dpi, EffectiveDpiY: dpi));
+                        }
                         else Failure(monitor, "GetMonitorInfoW");
                     }
                     catch (Exception exception) when (exception is not OutOfMemoryException)

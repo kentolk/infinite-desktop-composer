@@ -37,6 +37,7 @@ public partial class MainWindow : Window
             {
                 await RunControlSmokeAsync();
             }
+            if (_options.GeometrySmoke) await RunGeometrySmokeAsync();
             await SaveSmokeAndCloseAsync();
         }
     }
@@ -78,7 +79,8 @@ public partial class MainWindow : Window
             ErrorsExpander.Header = $"Ошибки отдельных запросов: {result.Failures.Count}";
             var candidates = result.Windows.Count(window => window.Decision.IsCandidate);
             SummaryText.Text = $"Окон: {result.Windows.Count}   ·   Кандидатов: {candidates}   ·   Исключено: {result.Windows.Count - candidates}   ·   Мониторов: {result.Monitors.Count}";
-            StatusText.Text = $"Снимок {DateTime.Now:HH:mm:ss} · {stopwatch.ElapsedMilliseconds} мс · DPI указан для каждого окна; DPI монитора не измерялся."
+            RenderGeometry(_store.Snapshot.Session.Camera);
+            StatusText.Text = $"Снимок {DateTime.Now:HH:mm:ss} · {stopwatch.ElapsedMilliseconds} мс · DPI мониторов измерен отдельным невидимым PMv2-окном."
                 + (_options.SmokeTest ? " · Заголовки скрыты в smoke-снимке." : string.Empty);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -122,7 +124,9 @@ public partial class MainWindow : Window
             var meaningful = result is not null && result.Windows.Count > 0 && result.Monitors.Count > 0;
             var report = new
             {
-                schemaVersion = 2,
+                schemaVersion = 3,
+                geometrySmokeRequested = _options.GeometrySmoke,
+                geometrySmoke = _geometrySmoke,
                 inputStarted = _input.IsRunning,
                 controlSmokeRequested = _options.ControlSmoke,
                 controlSmoke = _controlSmoke,
@@ -136,7 +140,7 @@ public partial class MainWindow : Window
                 fatalErrorType = _scanErrorType,
                 userWindowTitlesIncluded = false,
                 screenshotTitlesRedacted = true,
-                monitorDpiMeasured = false,
+                monitorDpiMeasured = result is not null && result.Monitors.All(m => m.EffectiveDpiX > 0 && m.EffectiveDpiY > 0),
                 exclusions = result?.Windows.SelectMany(window => window.Decision.Reasons)
                     .GroupBy(reason => reason).ToDictionary(group => group.Key.ToString(), group => group.Count()),
                 monitors = result?.Monitors.Select(monitor => new
@@ -145,6 +149,8 @@ public partial class MainWindow : Window
                     bounds = monitor.Bounds,
                     workArea = monitor.WorkArea,
                     isPrimary = monitor.IsPrimary,
+                    effectiveDpiX = monitor.EffectiveDpiX,
+                    effectiveDpiY = monitor.EffectiveDpiY,
                     persistentIdentityAvailable = monitor.PersistentDeviceId is not null
                 }),
                 failuresByOperation = result?.Failures.GroupBy(failure => new { failure.Operation, failure.NativeError })
@@ -172,7 +178,7 @@ public partial class MainWindow : Window
                 png.Save(stream);
             }
 
-            exitCode = meaningful && (!_options.ControlSmoke || _controlSmoke?.Passed == true) && !_input.IsRunning ? 0 : 1;
+            exitCode = meaningful && (!_options.ControlSmoke || _controlSmoke?.Passed == true) && (!_options.GeometrySmoke || _geometrySmoke?.Passed == true) && !_input.IsRunning ? 0 : 1;
         }
         catch (Exception)
         {
@@ -244,6 +250,7 @@ internal sealed class MonitorRow(MonitorDiagnostic monitor)
 {
     public string DeviceName => monitor.DeviceName;
     public string Handle => DisplayValue.Handle(monitor.Handle);
+    public string Dpi => monitor.EffectiveDpiX is { } x && monitor.EffectiveDpiY is { } y ? $"{x} × {y}" : "неизвестен";
     public string Primary => monitor.IsPrimary ? "Да" : "Нет";
     public string Bounds => DisplayValue.Rect(monitor.Bounds);
     public string WorkArea => DisplayValue.Rect(monitor.WorkArea);

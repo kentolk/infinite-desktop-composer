@@ -68,6 +68,7 @@ public partial class MainWindow
         var camera = snapshot.Session.Camera;
         ControlStateText.Text = string.Create(CultureInfo.InvariantCulture,
             $"Режим: {snapshot.Mode} · Камера: {camera.Position.X:0.##}, {camera.Position.Y:0.##} · Масштаб: {camera.Zoom:0.##} · Отмена: {snapshot.LastCancellation?.ToString() ?? "—"}");
+        RenderGeometry(camera);
         CompleteRecoveryButton.IsEnabled = !_options.SmokeTest && snapshot.Mode == ComposerMode.Recovery;
     }
 
