@@ -11,6 +11,109 @@ public class ManagementTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task ExternalResizeAndPinnedRestorePreserveGeometryAndMetadata(bool pinned)
+    {
+        var log = new List<string>(); var store = Store(); using var controller = new ComposerController(store);
+        var platform = new Platform(log); var journal = new Journal(log);
+        await using var engine = new WindowManagementEngine(controller, store, platform, journal);
+        await engine.InitializeAsync(TestContext.Current.CancellationToken);
+        await engine.ManageAsync([new(1, 10, "fixture.exe", "fixture")], TestContext.Current.CancellationToken);
+        await engine.DrainAsync(TestContext.Current.CancellationToken);
+        var initial = Assert.Single(controller.Snapshot.Session.Windows);
+        var profile = new LaunchProfile(Guid.NewGuid(), "custom.exe");
+        var configured = initial.WithAutoLaunch(false).WithLaunchProfile(profile);
+        if (pinned) configured = configured.Pin(new(new(100, 100), "stable-monitor"));
+        controller.Dispatch(new ReplaceManagedWindows(controller.Snapshot.Version, initial.WorkspaceId, [configured]));
+        await engine.DrainAsync(TestContext.Current.CancellationToken);
+        var original = Assert.Single(journal.Document!.PendingEntries);
+        platform.Bounds = new(420, 240, 1020, 640);
+        log.Clear(); Pan(controller, 25); await engine.DrainAsync(TestContext.Current.CancellationToken);
+        var after = Assert.Single(controller.Snapshot.Session.Windows);
+        Assert.Equal(new PixelRect(pinned ? 420 : 395, 240, pinned ? 1020 : 995, 640), platform.Bounds);
+        Assert.Equal(600, after.Bounds.Size.Width); Assert.Equal(400, after.Bounds.Size.Height);
+        Assert.Equal(configured.Id, after.Id); Assert.Equal(configured.WorkspaceId, after.WorkspaceId);
+        Assert.Equal(configured.MatchRule, after.MatchRule); Assert.Same(profile, after.LaunchProfile); Assert.False(after.AutoLaunch);
+        Assert.Equal(original, Assert.Single(journal.Document.PendingEntries));
+        if (pinned)
+        {
+            Assert.DoesNotContain("move", log); Assert.Equal("stable-monitor", after.PinState!.MonitorId);
+            Assert.Equal(new ScreenPoint(420, 240), after.PinState.Position);
+            await engine.SetPinnedAsync(after.Id, false, TestContext.Current.CancellationToken);
+            await engine.DrainAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(420, platform.Bounds.Left);
+        }
+        Pan(controller, 10); await engine.DrainAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(pinned ? 410 : 385, platform.Bounds.Left);
+    }
+
+    [Fact]
+    public async Task ExternalGeometryStaleCasRetainsBothPendingCameraDeltas()
+    {
+        var log = new List<string>(); var store = Store(); using var controller = new ComposerController(store);
+        var platform = new Platform(log);
+        await using var engine = new WindowManagementEngine(controller, store, platform, new Journal(log));
+        await engine.InitializeAsync(TestContext.Current.CancellationToken);
+        await engine.ManageAsync([new(1, 10, "fixture.exe", "fixture")], TestContext.Current.CancellationToken);
+        await engine.DrainAsync(TestContext.Current.CancellationToken);
+        platform.Bounds = new(420, 240, 1020, 640);
+        platform.AfterObserve = () => { platform.AfterObserve = null; Pan(controller, 75); };
+        Pan(controller, 100); await engine.DrainAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(new PixelRect(245, 240, 845, 640), platform.Bounds);
+        Assert.Single(log, x => x == "move");
+        Pan(controller, 25); await engine.DrainAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(new PixelRect(220, 240, 820, 640), platform.Bounds);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task FailedMoveAcknowledgmentCannotInventAConfirmedTarget(bool partial, bool reportBounds)
+    {
+        var log = new List<string>(); var store = Store(); using var controller = new ComposerController(store);
+        var platform = new Platform(log);
+        await using var engine = new WindowManagementEngine(controller, store, platform, new Journal(log));
+        await engine.InitializeAsync(TestContext.Current.CancellationToken);
+        await engine.ManageAsync([new(1, 10, "fixture.exe", "fixture")], TestContext.Current.CancellationToken);
+        await engine.DrainAsync(TestContext.Current.CancellationToken);
+        platform.FailMove = true; platform.PartialMove = partial; platform.ReportFailedBounds = reportBounds;
+        Pan(controller, 50); await engine.DrainAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(partial ? 80 : 100, platform.Bounds.Left);
+        Assert.Contains(engine.Snapshot.Results, r => r.Outcome == MotionOutcome.VerificationFailed);
+        platform.FailMove = false;
+        Pan(controller, 25); await engine.DrainAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(25, platform.Bounds.Left);
+        Pan(controller, 10); await engine.DrainAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(15, platform.Bounds.Left);
+    }
+
+    [Theory]
+    [InlineData(SavedWindowState.Maximized, true)]
+    [InlineData(SavedWindowState.Minimized, true)]
+    [InlineData(SavedWindowState.Maximized, false)]
+    public async Task RestoredGeometryRetainsOnlyPendingPan(SavedWindowState state, bool sampled)
+    {
+        var log = new List<string>(); var store = Store(); using var controller = new ComposerController(store);
+        var platform = new Platform(log); var journal = new Journal(log);
+        await using var engine = new WindowManagementEngine(controller, store, platform, journal);
+        await engine.InitializeAsync(TestContext.Current.CancellationToken);
+        await engine.ManageAsync([new(1, 10, "fixture.exe", "fixture")], TestContext.Current.CancellationToken);
+        await engine.DrainAsync(TestContext.Current.CancellationToken);
+        var original = Assert.Single(journal.Document!.PendingEntries);
+        Pan(controller, 50); await engine.DrainAsync(TestContext.Current.CancellationToken);
+        platform.State = state;
+        if (sampled) { Pan(controller, 300); await engine.DrainAsync(TestContext.Current.CancellationToken); }
+        platform.State = SavedWindowState.Normal; platform.Bounds = new(420, 240, 1020, 640);
+        Pan(controller, 25); await engine.DrainAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(new PixelRect(395, 240, 995, 640), platform.Bounds);
+        Pan(controller, 10); await engine.DrainAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(new PixelRect(385, 240, 985, 640), platform.Bounds);
+        Assert.Equal(original, Assert.Single(journal.Document.PendingEntries));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task HugeCameraCannotAdmitLossyCapturedOrFirstNormalGeometry(bool firstNormal)
     {
         var log = new List<string>(); var store = Store(); using var controller = new ComposerController(store);
@@ -423,6 +526,9 @@ public class ManagementTests
         public int Captures;
         public SavedWindowState State = SavedWindowState.Normal;
         public bool BlockMove;
+        public bool FailMove;
+        public bool PartialMove;
+        public bool ReportFailedBounds = true;
         public Action? BeforeTopology;
         public Action? AfterCapture;
         public Action? AfterObserve;
@@ -434,7 +540,7 @@ public class ManagementTests
         public CaptureResult Observe(NativeWindowIdentity identity) { var result = Observed(); AfterObserve?.Invoke(); return result; }
         public DesktopTopology ReadTopology() { BeforeTopology?.Invoke(); return Topology ?? new([new("primary", new(new(0, 0), new(1920, 1080)), new(new(0, 0), new(1920, 1040)), true)]); }
         public IReadOnlyList<MotionResult> MoveBatch(IReadOnlyList<NativeMove> moves, CancellationToken cancellationToken)
-        { log.Add("move"); MoveEntered.TrySetResult(); if (BlockMove) MoveRelease.Task.GetAwaiter().GetResult(); Bounds = moves[0].Target; return moves.Select(m => new MotionResult(m.WindowId, MotionOutcome.Applied, ObservedBounds: m.Target)).ToArray(); }
+        { log.Add("move"); MoveEntered.TrySetResult(); if (BlockMove) MoveRelease.Task.GetAwaiter().GetResult(); if (FailMove) { if (PartialMove) Bounds = new(80, 100, 380, 300); return moves.Select(m => new MotionResult(m.WindowId, MotionOutcome.VerificationFailed, ObservedBounds: ReportFailedBounds ? Bounds : null)).ToArray(); } Bounds = moves[0].Target; return moves.Select(m => new MotionResult(m.WindowId, MotionOutcome.Applied, ObservedBounds: m.Target)).ToArray(); }
         public MotionResult Restore(RecoveryEntry entry, DesktopTopology topology, bool startup)
         { log.Add("restore"); Bounds = entry.OriginalScreenBounds; return new(entry.WindowId, MotionOutcome.Applied); }
         public void ReleaseIdentity(NativeWindowIdentity identity) => log.Add("release");

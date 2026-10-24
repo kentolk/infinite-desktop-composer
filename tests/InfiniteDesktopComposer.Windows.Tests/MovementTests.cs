@@ -15,6 +15,82 @@ namespace InfiniteDesktopComposer.Windows.Tests;
 [Collection("Global input")]
 public sealed class MovementTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task OwnedMaximizeRestoreRetainsNewGeometryAndOnlyPendingPan(bool sampledMaximize, bool pinned)
+    {
+        await using var fixture = await Server.Start();
+        var cancellation = TestContext.Current.CancellationToken;
+        var platform = new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId));
+        var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Restore regression fixture"), new(new(0, 0), 1), []));
+        using var controller = new ComposerController(store);
+        var journal = new AtomicFileRecoveryJournal(Path.Combine(fixture.Directory, "restore-regression.json"));
+        await using var engine = new WindowManagementEngine(controller, store, platform, journal);
+        await engine.InitializeAsync(cancellation);
+        Assert.Equal(MotionOutcome.Applied, Assert.Single(await engine.ManageAsync([fixture.Selections[0]], cancellation)).Outcome);
+        await engine.DrainAsync(cancellation);
+        var original = Assert.Single((await journal.ReadAsync(cancellation)).Document!.PendingEntries);
+        var handle = (nint)original.Identity.HandleValue;
+        Assert.Equal(fixture.Process.Id, original.Identity.ProcessId);
+        Assert.Equal(fixture.StartTime.ToFileTimeUtc(), original.Identity.ProcessCreationFileTimeUtc);
+        try
+        {
+            PanOwned(controller, 200); await engine.DrainAsync(cancellation);
+            Assert.Equal(Shift(original.OriginalScreenBounds, -200, 0), platform.Observe(original.Identity).Window!.ScreenBounds);
+            if (pinned)
+            {
+                Assert.Equal(MotionOutcome.Applied, (await engine.SetPinnedAsync(original.WindowId, true, cancellation)).Outcome);
+                await engine.DrainAsync(cancellation);
+            }
+            // Only this directly launched, identity-verified cross-process fixture is shown.
+            ShowWindow(handle, 3);
+            await Server.Until(() => platform.Observe(original.Identity).Window?.State == SavedWindowState.Maximized);
+            if (sampledMaximize)
+            {
+                PanOwned(controller, 300); await engine.DrainAsync(cancellation);
+                Assert.Equal(SavedWindowState.Maximized, platform.Observe(original.Identity).Window!.State);
+            }
+            ShowWindow(handle, 9);
+            await Server.Until(() => platform.Observe(original.Identity).Window?.State == SavedWindowState.Normal);
+            var restored = new PixelRect(420, 240, 1020, 640);
+            Assert.True(SetWindowPos(handle, 0, restored.Left, restored.Top, (int)restored.Width, (int)restored.Height, 0x14));
+            await Server.Until(() => platform.Observe(original.Identity).Window?.ScreenBounds == restored);
+            // No engine frame runs between maximize and restore in the unsampled case.
+            PanOwned(controller, 100); await engine.DrainAsync(cancellation);
+            var expected = pinned ? restored : Shift(restored, -100, 0);
+            var actual = platform.Observe(original.Identity).Window!.ScreenBounds;
+            Assert.True(expected == actual, $"sampled={sampledMaximize}, pinned={pinned}; restored={restored}; expected={expected}; actual={actual}");
+            PanOwned(controller, 25); await engine.DrainAsync(cancellation);
+            Assert.Equal(pinned ? restored : Shift(restored, -125, 0), platform.Observe(original.Identity).Window!.ScreenBounds);
+            if (pinned)
+            {
+                Assert.Equal(MotionOutcome.Applied, (await engine.SetPinnedAsync(original.WindowId, false, cancellation)).Outcome);
+                await engine.DrainAsync(cancellation);
+                PanOwned(controller, 25); await engine.DrainAsync(cancellation);
+                Assert.Equal(Shift(restored, -25, 0), platform.Observe(original.Identity).Window!.ScreenBounds);
+            }
+            Assert.Equal(original, Assert.Single((await journal.ReadAsync(cancellation)).Document!.PendingEntries));
+            Assert.Equal(MotionOutcome.Applied, Assert.Single(await engine.RestoreAsync(false, cancellation)).Outcome);
+            var recovered = new WindowsWindowCatalog().Inspect(handle, new(Environment.ProcessId))!.Facts.Bounds;
+            Assert.Equal(original.OriginalScreenBounds, recovered);
+            Assert.Empty((await journal.ReadAsync(cancellation)).Document!.PendingEntries);
+        }
+        finally
+        {
+            // Recovery is attempted even when a regression assertion fails.
+            await engine.RestoreAsync(false, CancellationToken.None);
+        }
+    }
+
+    private static void PanOwned(ComposerController controller, int distance)
+    {
+        var gesture = Guid.NewGuid();
+        Assert.True(controller.Dispatch(new BeginPan(gesture, new(0, 0))).Applied);
+        Assert.True(controller.Dispatch(new EndPan(gesture, new(-distance, 0))).Applied);
+    }
+
     [Fact]
     public async Task BatchRevalidatesEachPreparedWindowAndStillMovesValidSibling()
     {
@@ -326,6 +402,8 @@ public sealed class MovementTests
     private static RecoveryDocument Document() => new(1, Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, new(new(10, -20), 1),
         [new(Guid.NewGuid(), new(Guid.NewGuid(), 1234, 99, 123456, 1, @"C:\fixture.exe", "Fixture"), new(1, 2, 501, 402), new(0, 1, -1, -1, -1, -1, new(1, 2, 501, 402)), SavedWindowState.Normal)]);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool ShowWindow(nint window, int command);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll")] private static extern bool PostMessageW(nint window, uint message, nint wParam, nint lParam);
 
