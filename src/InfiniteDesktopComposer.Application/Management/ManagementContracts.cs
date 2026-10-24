@@ -99,10 +99,17 @@ public interface IWindowMotionPlatform
     MotionResult Restore(RecoveryEntry entry, DesktopTopology topology, bool startup);
     void ReleaseIdentity(NativeWindowIdentity identity);
 }
+/// <summary>Optional positive proof; uncertainty or loss of a marker alone must return false.</summary>
+public interface IWindowLifetimeVerifier
+{
+    bool IsLifetimeClosed(NativeWindowIdentity identity);
+}
 public enum ManagementState { Initializing, Ready, Managing, RecoveryRequired, Recovering, JournalBlocked, Closed }
+public sealed record SuspendedMonitorPin(Guid WindowId, string MonitorId);
 public sealed record ManagementSnapshot
 {
-    public ManagementSnapshot(ManagementState State, IReadOnlyList<Guid> ManagedWindowIds, IReadOnlyList<MotionResult> Results, int PendingRecoveryCount, string? Message = null)
-    { this.State = ManagementValidation.Defined(State); this.ManagedWindowIds = Array.AsReadOnly(ManagedWindowIds.ToArray()); this.Results = Array.AsReadOnly(Results.ToArray()); if (PendingRecoveryCount < 0) throw new ArgumentOutOfRangeException(nameof(PendingRecoveryCount)); this.PendingRecoveryCount = PendingRecoveryCount; this.Message = Message; }
+    public ManagementSnapshot(ManagementState State, IReadOnlyList<Guid> ManagedWindowIds, IReadOnlyList<MotionResult> Results, int PendingRecoveryCount, string? Message = null, IReadOnlyList<SuspendedMonitorPin>? SuspendedPins = null)
+    { this.State = ManagementValidation.Defined(State); this.ManagedWindowIds = Array.AsReadOnly(ManagedWindowIds.ToArray()); this.Results = Array.AsReadOnly(Results.ToArray()); if (PendingRecoveryCount < 0) throw new ArgumentOutOfRangeException(nameof(PendingRecoveryCount)); this.PendingRecoveryCount = PendingRecoveryCount; this.Message = Message; this.SuspendedPins = Array.AsReadOnly((SuspendedPins ?? []).ToArray()); }
     public ManagementState State { get; } public IReadOnlyList<Guid> ManagedWindowIds { get; } public IReadOnlyList<MotionResult> Results { get; } public int PendingRecoveryCount { get; } public string? Message { get; }
+    public IReadOnlyList<SuspendedMonitorPin> SuspendedPins { get; }
 }

@@ -6,7 +6,7 @@ using InfiniteDesktopComposer.Domain;
 namespace InfiniteDesktopComposer.Application.Management;
 
 /// <summary>One mutation gate protects native calls and durable recovery obligations. Camera admission has one latest slot.</summary>
-public sealed class WindowManagementEngine : IAsyncDisposable
+public sealed partial class WindowManagementEngine : IAsyncDisposable
 {
     private readonly ComposerController controller;
     private readonly ComposerStateStore store;
@@ -24,14 +24,18 @@ public sealed class WindowManagementEngine : IAsyncDisposable
     private (ComposerSnapshot Snapshot, long Epoch)? pending;
     private Task worker = Task.CompletedTask;
     private bool workerActive;
+    private bool lifecyclePending;
+    private readonly IWindowLifecycleSource? lifecycleSource;
     private ManagementSnapshot snapshot = new(ManagementState.Initializing, [], [], 0);
 
-    public WindowManagementEngine(ComposerController controller, ComposerStateStore store, IWindowMotionPlatform platform, IRecoveryJournal journal)
+    public WindowManagementEngine(ComposerController controller, ComposerStateStore store, IWindowMotionPlatform platform, IRecoveryJournal journal, IWindowLifecycleSource? lifecycleSource = null)
     {
         this.controller = controller ?? throw new ArgumentNullException(nameof(controller));
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         this.platform = platform ?? throw new ArgumentNullException(nameof(platform));
         this.journal = journal ?? throw new ArgumentNullException(nameof(journal));
+        this.lifecycleSource = lifecycleSource;
+        if (lifecycleSource is not null) lifecycleSource.Invalidated += OnLifecycleInvalidated;
         store.Changed += OnChanged;
     }
     public ManagementSnapshot Snapshot => Volatile.Read(ref snapshot);
@@ -53,6 +57,15 @@ public sealed class WindowManagementEngine : IAsyncDisposable
                 startup = document?.PendingEntries.Count > 0;
                 if (startup) { RequestRecovery(); Publish(ManagementState.RecoveryRequired, [], "Confirm recovery of the previous session."); }
                 else Publish(ManagementState.Ready, []);
+                if (lifecycleSource is not null)
+                {
+                    try { await lifecycleSource.StartAsync(cancellationToken).ConfigureAwait(false); }
+                    catch (Exception ex)
+                    {
+                        RequestRecovery();
+                        Publish(ManagementState.RecoveryRequired, [], "Window event source unavailable: " + ex.Message);
+                    }
+                }
             }
             catch (Exception ex) { unreadable = true; Block(ex.Message); }
         }
@@ -144,20 +157,30 @@ public sealed class WindowManagementEngine : IAsyncDisposable
                 if (!CanManage(live) || !bindings.TryGetValue(windowId, out var identity)) return new(windowId, MotionOutcome.Blocked);
                 var placement = live.Session.Windows.FirstOrDefault(w => w.Id == windowId);
                 if (placement is null) return new(windowId, MotionOutcome.NotFound);
-                if ((placement.PinState is not null) == pinned) return new(windowId, MotionOutcome.Applied);
+                if ((placement.PinState is not null) == pinned)
+                {
+                    // Explicit unpin also cancels a return suspended by a disconnected monitor.
+                    if (!pinned) { ForgetMonitorPin(windowId); Publish(CurrentState(), []); }
+                    return new(windowId, MotionOutcome.Applied);
+                }
                 WindowPlacement? changed;
                 CapturedWindow? pinnedObservation = null;
+                MonitorPinAnchor? pinnedAnchor = null;
                 if (pinned)
                 {
                     var observed = platform.Observe(identity);
                     if (observed.Outcome != MotionOutcome.Applied || observed.Window is null) return new(windowId, observed.Outcome, observed.Message, observed.NativeError);
                     pinnedObservation = observed.Window;
                     if (!TryRebase(placement, observed.Window, live.Session.Camera, out var actual)) return new(windowId, MotionOutcome.Unrepresentable);
-                    if (!WindowPinningGeometry.TryPin(actual!, live.Session.Camera, null, out changed)) return new(windowId, MotionOutcome.Unrepresentable);
+                    if (observed.Window.State != SavedWindowState.Normal) return new(windowId, MotionOutcome.NonNormal);
+                    MonitorPinGeometry.TryCapture(observed.Window.ScreenBounds, platform.ReadTopology(), out pinnedAnchor);
+                    if (!WindowPinningGeometry.TryPin(actual!, live.Session.Camera, pinnedAnchor?.MonitorId, out changed)) return new(windowId, MotionOutcome.Unrepresentable);
                 }
                 else if (!WindowPinningGeometry.TryUnpin(placement, live.Session.Camera, out changed)) return new(windowId, MotionOutcome.Unrepresentable);
                 if (Volatile.Read(ref recovery) != 0) return new(windowId, MotionOutcome.Blocked);
                 if (!controller.Dispatch(new ReplaceManagedWindows(live.Version, live.Session.Workspace.Id, live.Session.Windows.Select(w => w.Id == windowId ? changed! : w).ToArray())).Applied) continue;
+                ForgetMonitorPin(windowId);
+                if (pinnedAnchor is not null) monitorPins[windowId] = pinnedAnchor;
                 if (pinnedObservation is not null) observations[windowId] = new(pinnedObservation.ScreenBounds, live.Session.Camera, pinnedObservation.State, pinnedObservation.State == SavedWindowState.Normal);
                 else if (observations.TryGetValue(windowId, out var previous)) observations[windowId] = previous with { Camera = live.Session.Camera };
                 var result = new MotionResult(windowId, MotionOutcome.Applied);
@@ -188,20 +211,37 @@ public sealed class WindowManagementEngine : IAsyncDisposable
             if (before is null || before.PendingEntries.Count == 0) { Complete(before); return []; }
             var topology = platform.ReadTopology();
             var results = new List<MotionResult>();
+            var closedLifetimes = new HashSet<Guid>();
             foreach (var entry in before.PendingEntries)
             {
                 // A cancelled caller never cancels an already entered native restoration or its acknowledgement.
-                try { results.Add(topology.Monitors.Count == 0 ? new(entry.WindowId, MotionOutcome.NoMonitors) : platform.Restore(entry, topology, startup)); }
+                try
+                {
+                    var verifiedClosed = platform is IWindowLifetimeVerifier verifier && verifier.IsLifetimeClosed(entry.Identity);
+                    if (verifiedClosed)
+                    {
+                        closedLifetimes.Add(entry.WindowId);
+                        results.Add(new(entry.WindowId, MotionOutcome.NotFound, "Original window is confirmed closed; recovery obligation acknowledged."));
+                        continue;
+                    }
+                    var result = topology.Monitors.Count == 0 ? new MotionResult(entry.WindowId, MotionOutcome.NoMonitors) : platform.Restore(entry, topology, startup);
+                    results.Add(result);
+                    // Destruction can race a native restore. Missing identity alone is never closure proof.
+                    if (result.Outcome is MotionOutcome.NotFound or MotionOutcome.IdentityMismatch &&
+                        platform is IWindowLifetimeVerifier afterRestore && afterRestore.IsLifetimeClosed(entry.Identity))
+                        closedLifetimes.Add(entry.WindowId);
+                }
                 catch (Exception ex) { results.Add(new(entry.WindowId, MotionOutcome.NativeFailure, ex.Message)); }
             }
             var restored = results.Where(r => r.Outcome == MotionOutcome.Applied).Select(r => r.WindowId).ToHashSet();
+            restored.UnionWith(closedLifetimes);
             var after = CopyDocument(before, before.PendingEntries.Where(e => !restored.Contains(e.WindowId)));
             try { await journal.WriteAsync(after, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception ex) { Block(ex.Message); return results.Append(new MotionResult(Guid.Empty, MotionOutcome.JournalFailure, ex.Message)).ToArray(); }
             document = after;
             journalBlocked = false;
             foreach (var entry in before.PendingEntries.Where(e => restored.Contains(e.WindowId)))
-            { ReleaseIdentitySafely(entry.Identity); bindings.Remove(entry.WindowId); observations.Remove(entry.WindowId); }
+            { ReleaseIdentitySafely(entry.Identity); bindings.Remove(entry.WindowId); observations.Remove(entry.WindowId); ForgetMonitorPin(entry.WindowId); }
             if (after.PendingEntries.Count == 0) Complete(before);
             else Publish(ManagementState.RecoveryRequired, results, "Some windows remain unresolved; retry recovery.");
             if (after.PendingEntries.Count == 0) Publish(ManagementState.Ready, results);
@@ -227,6 +267,8 @@ public sealed class WindowManagementEngine : IAsyncDisposable
 
     private void OnChanged(object? sender, ComposerSnapshot value)
     {
+        if (document is { PendingEntries.Count: > 0 } saved && value.Session.Workspace.Id != saved.WorkspaceId)
+            Interlocked.Increment(ref epoch);
         lock (queueGate)
         {
             if (closed || value.Version <= queuedVersion) return;
@@ -243,16 +285,24 @@ public sealed class WindowManagementEngine : IAsyncDisposable
         while (true)
         {
             (ComposerSnapshot Snapshot, long Epoch) work;
+            bool lifecycle;
             lock (queueGate)
             {
-                if (pending is not { } next) { workerActive = false; return; }
-                work = next; pending = null;
+                if (pending is not { } next)
+                {
+                    if (!lifecyclePending) { workerActive = false; return; }
+                    next = (controller.Snapshot, Volatile.Read(ref epoch));
+                }
+                work = next; pending = null; lifecycle = lifecyclePending; lifecyclePending = false;
             }
             await mutation.WaitAsync().ConfigureAwait(false);
             try
             {
                 var live = controller.Snapshot;
-                if (!CanManage(live) || work.Epoch != Volatile.Read(ref epoch) || live.Version <= appliedVersion || bindings.Count == 0) continue;
+                if (!CanManage(live) || work.Epoch != Volatile.Read(ref epoch) || !lifecycle && live.Version <= appliedVersion) continue;
+                if (lifecycle) await RetireClosedObligationsAsync().ConfigureAwait(false);
+                if (!CanManage(controller.Snapshot) || bindings.Count == 0) continue;
+                PruneMonitorPins(live);
                 var topology = platform.ReadTopology();
                 var moves = new List<NativeMove>(); var results = new List<MotionResult>();
                 var rebasedFrame = false;
@@ -261,11 +311,26 @@ public sealed class WindowManagementEngine : IAsyncDisposable
                 {
                     if (!bindings.TryGetValue(placement.Id, out var identity)) continue;
                     var observed = platform.Observe(identity);
-                    if (observed.Outcome != MotionOutcome.Applied || observed.Window is null) { results.Add(new(placement.Id, observed.Outcome, observed.Message, observed.NativeError)); continue; }
+                    if (observed.Outcome != MotionOutcome.Applied || observed.Window is null)
+                    {
+                        results.Add(new(placement.Id, observed.Outcome, observed.Message, observed.NativeError));
+                        if (observed.Outcome is MotionOutcome.NotFound or MotionOutcome.IdentityMismatch &&
+                            await TryDropBindingAsync(live, placement.Id, identity).ConfigureAwait(false)) { rebasedFrame = true; break; }
+                        continue;
+                    }
                     var actual = observed.Window;
                     observations.TryGetValue(placement.Id, out var previous);
+                    if (ReconcileMonitorPin(live, placement, identity, actual, topology, work.Epoch, results, out var skipWindow))
+                    { rebasedFrame = true; break; }
+                    if (skipWindow) continue;
                     if (actual.State != SavedWindowState.Normal)
                     {
+                        if (placement.State != actual.State && TryReplace(live, placement.WithState(actual.State)))
+                        {
+                            observations[placement.Id] = new(previous?.Bounds ?? actual.ScreenBounds, live.Session.Camera, actual.State, previous?.HasNormal ?? false);
+                            Publish(CurrentState(), []);
+                            rebasedFrame = true; break;
+                        }
                         confirmed[placement.Id] = new(previous?.Bounds ?? actual.ScreenBounds, live.Session.Camera, actual.State, previous?.HasNormal ?? false);
                         results.Add(new(placement.Id, MotionOutcome.NonNormal)); continue;
                     }
@@ -278,11 +343,23 @@ public sealed class WindowManagementEngine : IAsyncDisposable
                         if (!TryRebase(placement, actual, anchor, out var rebased))
                         { results.Add(new(placement.Id, MotionOutcome.Unrepresentable)); continue; }
                         if (placement.PinState is { } pin)
-                            rebased = rebased!.Pin(new(new(actual.ScreenBounds.Left, actual.ScreenBounds.Top), pin.MonitorId));
+                        {
+                            MonitorPinGeometry.TryCapture(actual.ScreenBounds, topology, out var actualMonitor);
+                            rebased = rebased!.Pin(new(new(actual.ScreenBounds.Left, actual.ScreenBounds.Top), actualMonitor?.MonitorId ?? pin.MonitorId));
+                        }
                         if (CanManage(controller.Snapshot) && work.Epoch == Volatile.Read(ref epoch) &&
                             controller.Dispatch(new ReplaceManagedWindows(live.Version, live.Session.Workspace.Id,
                                 live.Session.Windows.Select(w => w.Id == placement.Id ? rebased! : w).ToArray())).Applied)
+                        {
                             observations[placement.Id] = new(actual.ScreenBounds, anchor, SavedWindowState.Normal, true);
+                            if (rebased!.PinState is not null && !MonitorPinGeometry.TryCapture(actual.ScreenBounds, topology, out _))
+                            {
+                                monitorPins.Remove(placement.Id);
+                                monitorRecapture.Add(placement.Id);
+                            }
+                            else UpdateMonitorAnchor(rebased!, actual.ScreenBounds, topology);
+                            Publish(CurrentState(), []);
+                        }
                         // Retry from a fresh snapshot after either CAS result; no stale sibling motion.
                         rebasedFrame = true;
                         break;
@@ -329,7 +406,7 @@ public sealed class WindowManagementEngine : IAsyncDisposable
         {
             Task current; lock (queueGate) current = worker;
             await current.WaitAsync(cancellationToken).ConfigureAwait(false);
-            lock (queueGate) if (!workerActive && pending is null) return;
+            lock (queueGate) if (!workerActive && pending is null && !lifecyclePending) return;
         }
     }
 
@@ -340,7 +417,8 @@ public sealed class WindowManagementEngine : IAsyncDisposable
     private void Block(string message) { journalBlocked = true; RequestRecovery(); Publish(ManagementState.JournalBlocked, [], message); }
     private void Publish(ManagementState state, IReadOnlyList<MotionResult> results, string? message = null)
     {
-        var value = new ManagementSnapshot(state, bindings.Keys.ToArray(), results, document?.PendingEntries.Count ?? 0, message);
+        var value = new ManagementSnapshot(state, bindings.Keys.ToArray(), results, document?.PendingEntries.Count ?? 0, message,
+            suspendedPins.Select(p => new SuspendedMonitorPin(p.Key, p.Value.MonitorId)).ToArray());
         Volatile.Write(ref snapshot, value);
         if (Changed is not { } observers) return;
         foreach (EventHandler<ManagementSnapshot> observer in observers.GetInvocationList())
@@ -389,11 +467,17 @@ public sealed class WindowManagementEngine : IAsyncDisposable
     {
         if (closed) return;
         RequestRecovery();
+        if (lifecycleSource is not null)
+        {
+            lifecycleSource.Invalidated -= OnLifecycleInvalidated;
+            try { await lifecycleSource.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception) { /* Event teardown must never prevent original-window recovery below. */ }
+        }
         try { if (initialized && (!startup || startupConfirmed) && !unreadable) await RestoreAsync(false, CancellationToken.None).ConfigureAwait(false); }
         finally
         {
             await mutation.WaitAsync().ConfigureAwait(false);
-            try { observations.Clear(); closed = true; store.Changed -= OnChanged; lock (queueGate) pending = null; Publish(ManagementState.Closed, Snapshot.Results); await journal.DisposeAsync().ConfigureAwait(false); }
+            try { observations.Clear(); monitorPins.Clear(); suspendedPins.Clear(); visiblePending.Clear(); monitorRecapture.Clear(); closed = true; store.Changed -= OnChanged; lock (queueGate) { pending = null; lifecyclePending = false; } Publish(ManagementState.Closed, Snapshot.Results); await journal.DisposeAsync().ConfigureAwait(false); }
             finally { mutation.Release(); }
             await DrainAsync().ConfigureAwait(false);
         }

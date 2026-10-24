@@ -14,7 +14,7 @@
       <StackPanel>
         <TextBlock Text="INFINITE DESKTOP COMPOSER" FontSize="11" FontWeight="Bold" Foreground="#526B92" />
         <TextBlock Text="Диагностика рабочего стола" FontSize="28" FontWeight="SemiBold" Margin="0,4,0,5" />
-        <TextBlock Text="Фаза 5 · Управление выбранными окнами и восстановление" Foreground="#60718A" />
+        <TextBlock Text="Фаза 6 · События окон и закрепления на мониторах" Foreground="#60718A" />
       </StackPanel>
       <Button x:Name="RefreshButton" Grid.Column="1" Content="Обновить снимок" Click="OnRefreshClick" VerticalAlignment="Center"
               Padding="20,11" Foreground="White" Background="#285AC3" BorderThickness="0" Cursor="Hand" />

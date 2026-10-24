@@ -29,7 +29,8 @@ public partial class MainWindow
             var path = isolatedPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "InfiniteDesktopComposer", "recovery-v1.json");
             _management = new WindowManagementEngine(_controller, _store,
-                new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId)), new AtomicFileRecoveryJournal(path));
+                new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId)), new AtomicFileRecoveryJournal(path),
+                _options.SmokeTest ? null : new WindowsWindowEventSource());
             _management.Changed += OnManagementChanged;
             await _management.InitializeAsync();
             if (!_closed) RenderManagement(_management.Snapshot);
@@ -63,13 +64,23 @@ public partial class MainWindow
     {
         ManagementStatusText.Text = $"{snapshot.State} · Ожидают восстановления: {snapshot.PendingRecoveryCount} · {snapshot.Message}";
         var selectedId = (ManagedWindowsList.SelectedItem as ManagedRow)?.Id;
+        var suspended = snapshot.SuspendedPins.Select(pin => pin.WindowId).ToHashSet();
         ManagedWindowsList.ItemsSource = _store.Snapshot.Session.Windows
             .Where(window => snapshot.ManagedWindowIds.Contains(window.Id))
-            .Select(window => new ManagedRow(window.Id, $"{window.Id.ToString()[..8]} · {window.MatchRule.ExecutablePath} · {(window.PinState is null ? "свободно" : "закреплено")}")).ToArray();
+            .Select(window => new ManagedRow(window.Id, $"{window.Id.ToString()[..8]} · {window.MatchRule.ExecutablePath} · "
+                + (suspended.Contains(window.Id) ? "свободно · ожидает монитор" : window.PinState is null ? "свободно" : "закреплено")
+                + $" · {ManagedWindowStateText(window.State)}")).ToArray();
         ManagedWindowsList.SelectedItem = ManagedWindowsList.Items.Cast<ManagedRow>().FirstOrDefault(row => row.Id == selectedId);
         ShowManagementResults(snapshot.Results);
         SetManagementControls();
     }
+
+    private static string ManagedWindowStateText(SavedWindowState state) => state switch
+    {
+        SavedWindowState.Minimized => "свёрнуто",
+        SavedWindowState.Maximized => "развёрнуто",
+        _ => "обычное"
+    };
 
     private void ShowManagementResults(IEnumerable<MotionResult> results) =>
         ManagementResultsText.Text = string.Join(" · ", results.Select(result => $"{result.WindowId.ToString()[..8]}: {result.Outcome} {result.Message}"));
@@ -147,6 +158,7 @@ public partial class MainWindow
 
     private async Task CloseManagementAsync()
     {
+        StopCandidateRefresh();
         if (_management is null) return;
         _management.Changed -= OnManagementChanged;
         try { _management.RequestRecovery(); await _management.DisposeAsync(); }

@@ -519,11 +519,14 @@ public class ManagementTests
         Assert.False(controller.Dispatch(new MovePan(gesture, new(500, 500))).Applied);
     }
 
-    internal sealed class Platform(List<string> log) : IWindowMotionPlatform
+    internal sealed class Platform(List<string> log) : IWindowMotionPlatform, IWindowLifetimeVerifier
     {
         public PixelRect Bounds = new(100, 100, 400, 300);
         public NativeWindowIdentity Identity = new(Guid.NewGuid(), 1, 10, 1000, 1, "fixture.exe", "fixture");
         public int Captures;
+        public MotionOutcome ObservationOutcome = MotionOutcome.Applied;
+        public bool LifetimeClosed;
+        public MotionOutcome RestoreOutcome = MotionOutcome.Applied;
         public SavedWindowState State = SavedWindowState.Normal;
         public bool BlockMove;
         public bool FailMove;
@@ -537,13 +540,14 @@ public class ManagementTests
         public TaskCompletionSource MoveRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public CaptureResult Capture(WindowSelection selection) { Captures++; var result = Observed(); AfterCapture?.Invoke(); return result; }
         private CaptureResult Observed() => new(new(Identity, Bounds, new(0, State == SavedWindowState.Normal ? 1u : State == SavedWindowState.Minimized ? 2u : 3u, 0, 0, 0, 0, Bounds), State), MotionOutcome.Applied);
-        public CaptureResult Observe(NativeWindowIdentity identity) { var result = Observed(); AfterObserve?.Invoke(); return result; }
+        public CaptureResult Observe(NativeWindowIdentity identity) { var result = ObservationOutcome == MotionOutcome.Applied ? Observed() : new CaptureResult(null, ObservationOutcome); AfterObserve?.Invoke(); return result; }
         public DesktopTopology ReadTopology() { BeforeTopology?.Invoke(); return Topology ?? new([new("primary", new(new(0, 0), new(1920, 1080)), new(new(0, 0), new(1920, 1040)), true)]); }
         public IReadOnlyList<MotionResult> MoveBatch(IReadOnlyList<NativeMove> moves, CancellationToken cancellationToken)
         { log.Add("move"); MoveEntered.TrySetResult(); if (BlockMove) MoveRelease.Task.GetAwaiter().GetResult(); if (FailMove) { if (PartialMove) Bounds = new(80, 100, 380, 300); return moves.Select(m => new MotionResult(m.WindowId, MotionOutcome.VerificationFailed, ObservedBounds: ReportFailedBounds ? Bounds : null)).ToArray(); } Bounds = moves[0].Target; return moves.Select(m => new MotionResult(m.WindowId, MotionOutcome.Applied, ObservedBounds: m.Target)).ToArray(); }
         public MotionResult Restore(RecoveryEntry entry, DesktopTopology topology, bool startup)
-        { log.Add("restore"); Bounds = entry.OriginalScreenBounds; return new(entry.WindowId, MotionOutcome.Applied); }
+        { log.Add("restore"); if (RestoreOutcome == MotionOutcome.Applied) Bounds = entry.OriginalScreenBounds; return new(entry.WindowId, RestoreOutcome); }
         public void ReleaseIdentity(NativeWindowIdentity identity) => log.Add("release");
+        public bool IsLifetimeClosed(NativeWindowIdentity identity) => LifetimeClosed;
     }
     internal sealed class Journal(List<string> log) : IRecoveryJournal
     {

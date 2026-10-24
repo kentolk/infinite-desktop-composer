@@ -11,7 +11,7 @@ using InfiniteDesktopComposer.Domain.Coordinates;
 namespace InfiniteDesktopComposer.Infrastructure.Windows.Management;
 
 /// <summary>Moves only explicitly captured, freshly eligible windows carrying their live lifetime nonce.</summary>
-public sealed class WindowsWindowMotionPlatform(DiagnosticOptions options) : IWindowMotionPlatform
+public sealed class WindowsWindowMotionPlatform(DiagnosticOptions options) : IWindowMotionPlatform, IWindowLifetimeVerifier
 {
     private readonly DiagnosticOptions options = options ?? throw new ArgumentNullException(nameof(options));
     private readonly WindowsWindowCatalog catalog = new();
@@ -70,6 +70,7 @@ public sealed class WindowsWindowMotionPlatform(DiagnosticOptions options) : IWi
         using var dpi = new MovementNativeMethods.PhysicalDpiScope();
         if (!dpi.Active) return new([]);
         var monitors = new List<ProjectionMonitor>();
+        var persistentIds = Coordinates.WindowsMonitorIdentityReader.Read();
         var incomplete = false;
         NativeMethods.MonitorCallback callback = (nint monitor, nint _, ref NativeMethods.Rect rectangle, nint data) =>
         {
@@ -79,7 +80,8 @@ public sealed class WindowsWindowMotionPlatform(DiagnosticOptions options) : IWi
                 if (!NativeMethods.GetMonitorInfoW(monitor, ref info)) { incomplete = true; return true; }
                 var bounds = MovementNativeMethods.ToPixel(info.Monitor);
                 var work = MovementNativeMethods.ToPixel(info.Work);
-                if (bounds.IsUsable && work.IsUsable) monitors.Add(new(monitor.ToInt64().ToString(), Screen(bounds), Screen(work), (info.Flags & 1) != 0));
+                if (bounds.IsUsable && work.IsUsable) monitors.Add(new(monitor.ToInt64().ToString(), Screen(bounds), Screen(work), (info.Flags & 1) != 0,
+                    persistentId: persistentIds.GetValueOrDefault(info.Device)));
                 else incomplete = true;
             }
             catch (Exception error) when (error is not OutOfMemoryException) { incomplete = true; }
@@ -209,6 +211,51 @@ public sealed class WindowsWindowMotionPlatform(DiagnosticOptions options) : IWi
             var candidates = FindLifetime(identity);
             if (candidates.Count == 1) MovementNativeMethods.RemovePropW(Handle(candidates[0]), Property(identity));
         }
+    }
+
+    /// <summary>Proves an ended lifetime conservatively; loss of a marker on a surviving HWND is not proof.</summary>
+    public bool IsLifetimeClosed(NativeWindowIdentity identity)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        try
+        {
+            Process process;
+            try { process = Process.GetProcessById(identity.ProcessId); }
+            catch (ArgumentException) { return true; } // Valid positive PID is no longer present.
+            using (process)
+            {
+                if (process.HasExited || process.StartTime.ToUniversalTime().ToFileTimeUtc() != identity.ProcessCreationFileTimeUtc)
+                    return true;
+            }
+
+            var original = Handle(identity);
+            var thread = NativeMethods.GetWindowThreadProcessId(original, out var pid);
+            if (thread == identity.ThreadId && pid == identity.ProcessId) return false;
+            if (NativeMethods.IsWindow(original) && (thread == 0 || pid == 0)) return false;
+
+            var found = false;
+            var uncertain = false;
+            var property = Property(identity);
+            NativeMethods.WindowCallback callback = (window, _) =>
+            {
+                var value = MovementNativeMethods.GetPropW(window, property);
+                var error = Marshal.GetLastPInvokeError();
+                if (value == 1) found = true;
+                // GetProp reports ERROR_FILE_NOT_FOUND for an absent property on current Windows.
+                // Access failures or any other error on a surviving HWND remain uncertain.
+                else if (value == 0 && error is not (0 or 2) && NativeMethods.IsWindow(window)) uncertain = true;
+                return true;
+            };
+            var complete = NativeMethods.EnumWindows(callback, 0);
+            GC.KeepAlive(callback);
+            if (!complete || found || uncertain) return false;
+            // Revalidate after enumeration as the original handle may have changed during the scan.
+            thread = NativeMethods.GetWindowThreadProcessId(original, out pid);
+            return !(thread == identity.ThreadId && pid == identity.ProcessId) &&
+                (!NativeMethods.IsWindow(original) || thread != 0 && pid != 0);
+        }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException or ArgumentException or OverflowException)
+        { return false; }
     }
 
     private MotionOutcome Validate(NativeWindowIdentity identity, out WindowFacts? facts)

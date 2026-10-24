@@ -79,6 +79,7 @@ public sealed class WindowsWindowCatalog : IWindowCatalog
                 GC.KeepAlive(windowCallback);
                 cancellationToken.ThrowIfCancellationRequested();
 
+                var persistentIds = Coordinates.WindowsMonitorIdentityReader.Read();
                 NativeMethods.MonitorCallback monitorCallback = (nint monitor, nint _, ref NativeMethods.Rect rectangle, nint parameter) =>
                 {
                     if (cancellationToken.IsCancellationRequested) return false;
@@ -88,9 +89,10 @@ public sealed class WindowsWindowCatalog : IWindowCatalog
                         if (NativeMethods.GetMonitorInfoW(monitor, ref information))
                         {
                             var dpi = Coordinates.MonitorDpiProbe.Measure(monitor, information.Monitor, failures);
-                            // DISPLAYn and HMONITOR are session/runtime identifiers, never persistent IDs.
+                            // DISPLAYn/HMONITOR only join this snapshot to an unambiguous device path.
                             monitors.Add(new MonitorDiagnostic(monitor, information.Device,
-                                ToPixelRect(information.Monitor), ToPixelRect(information.Work), (information.Flags & 1) != 0, EffectiveDpiX: dpi, EffectiveDpiY: dpi));
+                                ToPixelRect(information.Monitor), ToPixelRect(information.Work), (information.Flags & 1) != 0,
+                                PersistentDeviceId: persistentIds.GetValueOrDefault(information.Device), EffectiveDpiX: dpi, EffectiveDpiY: dpi));
                         }
                         else Failure(monitor, "GetMonitorInfoW");
                     }

@@ -37,7 +37,11 @@ public sealed class WindowsWindowCatalogTests
         Assert.False(string.IsNullOrEmpty(window.Facts.ProcessName));
         Assert.True(window.Decision.IsCandidate, string.Join(", ", window.Decision.Reasons));
         Assert.Contains(scan.Monitors, monitor => monitor.IsPrimary && monitor.Bounds.IsUsable && monitor.WorkArea.IsUsable);
-        Assert.All(scan.Monitors, monitor => Assert.Null(monitor.PersistentDeviceId));
+        // Device identity is optional, but phase 6 supplies actual DisplayConfig paths when available.
+        Assert.All(scan.Monitors.Where(monitor => monitor.PersistentDeviceId is not null),
+            monitor => Assert.StartsWith("\\\\?\\", monitor.PersistentDeviceId!));
+        var stableIds = scan.Monitors.Select(monitor => monitor.PersistentDeviceId).OfType<string>().ToArray();
+        Assert.Equal(stableIds.Length, stableIds.Distinct(StringComparer.OrdinalIgnoreCase).Count());
     }
 
     [Fact]

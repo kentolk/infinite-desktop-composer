@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     {
         await RefreshAsync();
         if (!_options.SmokeTest) await InitializeManagementAsync();
+        StartCandidateRefresh();
         if (_options.SmokeTest && !_closed)
         {
             if (_options.ControlSmoke)
@@ -46,7 +47,7 @@ public partial class MainWindow : Window
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e) => await RefreshAsync();
 
-    private async Task RefreshAsync()
+    private async Task RefreshAsync(bool automatic = false)
     {
         // All entry points run on this dispatcher; this gate has no check/set race.
         if (_refreshing || _closed)
@@ -56,7 +57,7 @@ public partial class MainWindow : Window
 
         _refreshing = true;
         RefreshButton.IsEnabled = false;
-        StatusText.Text = "Чтение сведений Windows…";
+        if (!automatic) StatusText.Text = "Чтение сведений Windows…";
         var stopwatch = Stopwatch.StartNew();
         var token = _lifetime.Token;
         try
@@ -70,10 +71,15 @@ public partial class MainWindow : Window
 
             _lastResult = result;
             _scanErrorType = null;
-            WindowsGrid.ItemsSource = result.Windows
+            // Read selection after awaiting the scan: a user can change it while Windows
+            // is being inspected. Restore only matching current HWND/process/path/class rows.
+            var selected = WindowsGrid.SelectedItems.Cast<WindowRow>().Select(row => row.RefreshIdentity).ToHashSet();
+            var rows = result.Windows
                 .OrderByDescending(window => window.Decision.IsCandidate)
                 .ThenBy(window => window.Facts.ProcessName, StringComparer.OrdinalIgnoreCase)
                 .Select(window => new WindowRow(window, _options.SmokeTest)).ToArray();
+            WindowsGrid.ItemsSource = rows;
+            foreach (var row in rows.Where(row => selected.Contains(row.RefreshIdentity))) WindowsGrid.SelectedItems.Add(row);
             MonitorsGrid.ItemsSource = result.Monitors
                 .OrderByDescending(monitor => monitor.IsPrimary)
                 .Select(monitor => new MonitorRow(monitor)).ToArray();
@@ -211,6 +217,8 @@ public partial class MainWindow : Window
 
 internal sealed class WindowRow(WindowDiagnostic window, bool redactTitle)
 {
+    internal (nint Handle, int ProcessId, string? ExecutablePath, string ClassName) RefreshIdentity =>
+        (Facts.Handle, Facts.ProcessId, Facts.ExecutablePath, Facts.ClassName);
     public InfiniteDesktopComposer.Application.Management.WindowSelection? Selection => IsCandidate && !string.IsNullOrWhiteSpace(Facts.ExecutablePath)
         ? new((long)Facts.Handle, Facts.ProcessId, Facts.ExecutablePath, Facts.ClassName) : null;
     private WindowFacts Facts => window.Facts;
