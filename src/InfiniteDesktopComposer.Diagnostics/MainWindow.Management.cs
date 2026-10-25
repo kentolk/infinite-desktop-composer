@@ -88,10 +88,12 @@ public partial class MainWindow
     private void SetManagementControls()
     {
         if (ManageSelectedButton is null) return;
-        var active = !_closed && !_managementBusy && !_options.SmokeTest && _management?.Snapshot.State is ManagementState.Ready or ManagementState.Managing
-            && _controller.Snapshot.Mode == ComposerMode.Normal;
+        var available = !_closed && !_managementBusy && !_options.SmokeTest && _management?.Snapshot.State is ManagementState.Ready or ManagementState.Managing;
+        var active = available && _controller.Snapshot.Mode == ComposerMode.Normal;
         ManageSelectedButton.IsEnabled = active;
         PinSelectedButton.IsEnabled = UnpinSelectedButton.IsEnabled = active && ManagedWindowsList.SelectedItem is ManagedRow;
+        NavigateSelectedButton.IsEnabled = available && ManagedWindowsList.SelectedItem is ManagedRow
+            && _controller.Snapshot.Mode is ComposerMode.Normal or ComposerMode.Inertia;
         RestoreManagedButton.IsEnabled = !_closed && !_managementBusy && !_options.SmokeTest && RecoveryUiPolicy.CanRestore(_management?.Snapshot);
     }
 
@@ -120,6 +122,17 @@ public partial class MainWindow
     private async void OnPinSelectedClick(object sender, RoutedEventArgs e) => await SetSelectedPinAsync(true);
     private async void OnUnpinSelectedClick(object sender, RoutedEventArgs e) => await SetSelectedPinAsync(false);
     private void OnManagedSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => SetManagementControls();
+
+    private async void OnNavigateSelectedClick(object sender, RoutedEventArgs e)
+    {
+        if (_management is null || _managementBusy || _closed || ManagedWindowsList.SelectedItem is not ManagedRow row) return;
+        _managementBusy = true; SetManagementControls();
+        MotionResult? result = null;
+        try { result = await _management.NavigateToAsync(row.Id, _lifetime.Token); }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { if (!_closed) ManagementStatusText.Text = exception.Message; }
+        finally { _managementBusy = false; if (!_closed) { RenderManagement(_management.Snapshot); if (result is not null) ShowManagementResults([result]); } }
+    }
 
     private async void OnRestoreManagedClick(object sender, RoutedEventArgs e)
     {

@@ -69,16 +69,37 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         Assert.True((await source.StartAsync(new GlobalInputOptions(EmergencyHotkey.Default), TestContext.Current.CancellationToken)).Started);
         try
         {
-            fixture.InjectBatch([
+            // Check ordinary delivery before Alt can place DefWindowProc in native menu mode.
+            fixture.InjectBatch([ProbeWindow.Move(200, 170), ProbeWindow.Mouse(0x20), ProbeWindow.Mouse(0x40)]);
+            await WaitUntil(() => fixture.MiddleUps == 1);
+            Assert.Equal(1, fixture.MiddleDowns);
+            Assert.Equal(1, fixture.ForwardedDowns);
+            Assert.Equal(1, fixture.ForwardedUps);
+
+            // Time=0 permits Windows to assign different times while delivering one SendInput batch.
+            // This scenario explicitly represents equal capture times and must remain a non-fling.
+            var batchedCaptureTime = unchecked((uint)Environment.TickCount64);
+            if (batchedCaptureTime == 0) batchedCaptureTime = 1;
+            var gestureInputs = new[] {
                 ProbeWindow.Move(200, 170), ProbeWindow.Key(0xA4, false), ProbeWindow.Mouse(0x20),
-                ProbeWindow.Move(225, 185), ProbeWindow.Mouse(0x40), ProbeWindow.Key(0xA4, true)]);
+                ProbeWindow.Move(225, 185), ProbeWindow.Mouse(0x40), ProbeWindow.Key(0xA4, true) };
+            for (var index = 0; index < gestureInputs.Length; index++)
+                if (gestureInputs[index].Type == 0) gestureInputs[index].Data.Mouse.Time = batchedCaptureTime;
+            fixture.InjectBatch(gestureInputs);
             await WaitUntil(() => sink.Commands.Any(command => command is EndPan));
-            fixture.Flush();
-            Assert.Equal(0, fixture.MiddleDowns);
-            Assert.Equal(0, fixture.MiddleUps);
+            // The unclaimed Alt release reaches the owner after the gesture's mouse input.
+            // A sent Flush message alone can overtake queued hardware messages.
+            await WaitUntil(() => fixture.AltReleases == 1);
+            Assert.Equal(1, fixture.MiddleDowns);
+            Assert.Equal(1, fixture.MiddleUps);
+            Assert.Equal(1, fixture.ForwardedDowns);
+            Assert.Equal(1, fixture.ForwardedUps);
             var begin = Assert.IsType<BeginPan>(sink.Commands.First());
             var end = Assert.IsType<EndPan>(sink.Commands.Last());
+            output.WriteLine($"Batched native captures: begin={begin.TimestampMilliseconds}; moves={string.Join(",", sink.Commands.OfType<MovePan>().Select(command => command.TimestampMilliseconds))}; end={end.TimestampMilliseconds}.");
             Assert.Equal(begin.GestureId, end.GestureId);
+            Assert.Equal(begin.TimestampMilliseconds, end.TimestampMilliseconds);
+            Assert.All(sink.Commands.OfType<MovePan>(), move => Assert.Equal(begin.TimestampMilliseconds, move.TimestampMilliseconds));
             // Read actual physical hook coordinates; Windows absolute normalization may round by a pixel.
             Assert.InRange(end.Pointer.X - begin.Pointer.X, 24, 26);
             Assert.InRange(end.Pointer.Y - begin.Pointer.Y, 14, 16);
@@ -87,9 +108,6 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
             Assert.Equal(new VirtualPoint(100 - (end.Pointer.X - begin.Pointer.X),
                 200 - (end.Pointer.Y - begin.Pointer.Y)), controller.Snapshot.Session.Camera.Position);
 
-            fixture.InjectBatch([ProbeWindow.Mouse(0x20), ProbeWindow.Mouse(0x40)]);
-            await WaitUntil(() => fixture.MiddleUps == 1);
-            Assert.Equal(1, fixture.MiddleDowns);
             fixture.InjectBatch([ProbeWindow.Key(0xA2, false), ProbeWindow.Key(0xA4, false),
                 ProbeWindow.Mouse(0x20), ProbeWindow.Mouse(0x40), ProbeWindow.Key(0xA4, true), ProbeWindow.Key(0xA2, true)]);
             await WaitUntil(() => fixture.ForwardedUps == 2);
@@ -104,6 +122,65 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         }
         finally { fixture.ReleaseOwnInputAndRestoreCursor(); }
         await source.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task OwnedForegroundPacedDragStartsAutomaticInertiaAndEscapeStopsIt()
+    {
+        using var fixture = new ProbeWindow();
+        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Paced inertia input probe"), new(new(100, 200), 1), [])));
+        await using var pump = new ComposerCommandPump(controller);
+        var sink = new ProbeSink(pump);
+        await using var source = new WindowsGlobalInputSource(sink);
+        Assert.True((await source.StartAsync(new GlobalInputOptions(EmergencyHotkey.Default), TestContext.Current.CancellationToken)).Started);
+        try
+        {
+            fixture.InjectBatch([ProbeWindow.Move(200, 170), ProbeWindow.Key(0xA4, false), ProbeWindow.Mouse(0x20)]);
+            await WaitUntil(() => controller.Snapshot.Mode == ComposerMode.Panning);
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+            fixture.InjectBatch([ProbeWindow.Move(225, 185)]);
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+            fixture.InjectBatch([ProbeWindow.Move(250, 200)]);
+            // Release MMB while Alt is held, then release only this test's Alt.
+            fixture.InjectBatch([ProbeWindow.Mouse(0x40), ProbeWindow.Key(0xA4, true)]);
+            await WaitUntil(() => sink.Commands.Any(command => command is EndPan)
+                && controller.Snapshot.Mode == ComposerMode.Inertia);
+
+            var begin = Assert.Single(sink.Commands.OfType<BeginPan>());
+            var end = Assert.Single(sink.Commands.OfType<EndPan>());
+            Assert.NotNull(begin.TimestampMilliseconds);
+            Assert.NotNull(end.TimestampMilliseconds);
+            var capturedDuration = end.TimestampMilliseconds.Value - begin.TimestampMilliseconds.Value;
+            Assert.True(capturedDuration >= 8, $"Paced native sample duration was {capturedDuration}ms.");
+            Assert.Equal(begin.GestureId, end.GestureId);
+            var dragOnly = new VirtualPoint(100 - (end.Pointer.X - begin.Pointer.X), 200 - (end.Pointer.Y - begin.Pointer.Y));
+            await WaitUntil(() =>
+            {
+                var live = controller.Snapshot;
+                return live.Mode == ComposerMode.Inertia && live.Session.Camera.Position.X < dragOnly.X - 1;
+            });
+            var continued = controller.Snapshot.Session.Camera.Position;
+            Assert.True(continued.X < dragOnly.X - 1);
+            await WaitUntil(() => fixture.AltReleases == 1);
+
+            fixture.InjectBatch([ProbeWindow.Key(0x1B, false), ProbeWindow.Key(0x1B, true)]);
+            await WaitUntil(() => controller.Snapshot.Mode == ComposerMode.Normal
+                && controller.Snapshot.LastCancellation == InputCancelReason.Escape);
+            var stopped = controller.Snapshot;
+            Assert.Null(stopped.OperationId);
+            await Task.Delay(80, TestContext.Current.CancellationToken);
+            Assert.Equal(ComposerMode.Normal, controller.Snapshot.Mode);
+            Assert.Equal(stopped.Session.Camera.Position, controller.Snapshot.Session.Camera.Position);
+            Assert.Equal(0, fixture.ForwardedDowns);
+            Assert.Equal(0, fixture.ForwardedUps);
+
+            await source.StopAsync(TestContext.Current.CancellationToken);
+            await source.DisposeAsync();
+            Assert.False(source.IsRunning);
+            await WaitUntil(() => fixture.TestKeysNeutral);
+            output.WriteLine($"Paced native input: capturedDurationMs={capturedDuration}; dragOnly={dragOnly}; automaticInertia={continued}; escaped={stopped.Session.Camera.Position}; stoppedSource={!source.IsRunning}; testKeysNeutral={fixture.TestKeysNeutral}.");
+        }
+        finally { fixture.ReleaseOwnInputAndRestoreCursor(); }
     }
 
     private static async Task WaitUntil(Func<bool> condition)
@@ -137,10 +214,12 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         private readonly bool forceForegroundRejection;
         private readonly HashSet<ushort> injectedKeysDown = [];
         private bool injectedMiddleDown;
-        private int down, up, unrelatedMove, forwardedDown, forwardedUp, stopRequested;
+        private int down, up, unrelatedMove, forwardedDown, forwardedUp, altReleases, stopRequested;
         private static int activeOwnerThreads;
         private uint threadId;
         private nint window;
+        private bool foregroundRequestSucceeded;
+        private nint foregroundAfterRequest;
         private Point originalCursor, expectedCursor;
         private bool moved;
         private Exception? error;
@@ -148,6 +227,8 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         public int MiddleUps => Volatile.Read(ref up);
         public int ForwardedDowns => Volatile.Read(ref forwardedDown);
         public int ForwardedUps => Volatile.Read(ref forwardedUp);
+        public int AltReleases => Volatile.Read(ref altReleases);
+        public bool TestKeysNeutral => new[] { 0x04, 0xA4, 0x1B }.All(key => (GetAsyncKeyState(key) & 0x8000) == 0);
         public static int ActiveOwnerThreads => Volatile.Read(ref activeOwnerThreads);
 
         public ProbeWindow(bool forceForegroundRejection = false)
@@ -165,8 +246,13 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
                 thread.Start();
                 if (!ready.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Owned fixture readiness timed out.");
                 if (error is not null) throw new InvalidOperationException("Owned input fixture startup failed.", error);
-                if (forceForegroundRejection || !IsOwnForeground())
-                    throw new InvalidOperationException("Windows did not grant foreground to the owned fixture; input probe is unverified.");
+                if (forceForegroundRejection)
+                    throw new InvalidOperationException("Foreground rejection was requested; input probe is unverified.");
+                if (!IsOwnForeground())
+                {
+                    var foregroundAtReady = GetForegroundWindow();
+                    throw new InvalidOperationException($"Windows did not grant foreground to the owned fixture; input probe is unverified. SetForegroundWindow={foregroundRequestSucceeded}; own=0x{window:X}; afterRequest=0x{foregroundAfterRequest:X}; atReady=0x{foregroundAtReady:X}.");
+                }
             }
             catch { StopOwner(); ready.Dispose(); throw; }
         }
@@ -186,7 +272,8 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
                 window = CreateWindowExW(0, className, "IDC bounded owned input probe", 0x00CF0000, 100, 100, 400, 260, 0, 0, module, 0);
                 if (window == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
                 ShowWindow(window, forceForegroundRejection ? 4 : 5);
-                if (!forceForegroundRejection) SetForegroundWindow(window);
+                if (!forceForegroundRejection) foregroundRequestSucceeded = SetForegroundWindow(window);
+                foregroundAfterRequest = GetForegroundWindow();
                 observer = SetWindowsHookExW(14, observeMouse, module, 0);
                 if (observer == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
                 ready.Set();
@@ -221,6 +308,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
             if (message == 0x02) { PostQuitMessage(0); return 0; }
             if (message == 0x207) Interlocked.Increment(ref down);
             if (message == 0x208) Interlocked.Increment(ref up);
+            if (message is 0x0101 or 0x0105 && wParam == 0x12) Interlocked.Increment(ref altReleases);
             return DefWindowProcW(handle, message, wParam, lParam);
         }
 

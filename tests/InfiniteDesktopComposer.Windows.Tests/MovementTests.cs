@@ -407,7 +407,7 @@ public sealed class MovementTests
     [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll")] private static extern bool PostMessageW(nint window, uint message, nint wParam, nint lParam);
 
-    private sealed class Server : IAsyncDisposable
+    internal sealed class Server : IAsyncDisposable
     {
         internal required Process Process { get; init; }
         internal required DateTime StartTime { get; init; }

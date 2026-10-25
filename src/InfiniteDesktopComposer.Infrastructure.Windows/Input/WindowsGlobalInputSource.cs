@@ -192,7 +192,8 @@ public sealed class WindowsGlobalInputSource(IComposerCommandSink sink) : IGloba
             {
                 if (Volatile.Read(ref stopRequested) != 0 && !draining) { draining = true; router.Disable(); }
                 var data = Marshal.PtrToStructure<Native.MouseData>(lParam);
-                var swallow = router.HandlePointer(kind, new ScreenPoint(data.Point.X, data.Point.Y));
+                var capturedAt = NativeInputTimestamp.Expand(data.Time, Environment.TickCount64);
+                var swallow = router.HandlePointer(kind, new ScreenPoint(data.Point.X, data.Point.Y), capturedAt);
                 if (draining && !router.OwnsMiddleSequence) Native.PostThreadMessageW(threadId, StopMessage, 0, 0);
                 if (swallow) return 1;
             }

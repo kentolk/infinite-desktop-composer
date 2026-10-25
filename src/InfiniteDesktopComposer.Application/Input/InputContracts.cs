@@ -68,7 +68,7 @@ public sealed class PointerGestureRouter(IComposerCommandSink sink)
         else if (virtualKey == 0x1B && isDown) Cancel(InputCancelReason.Escape);
     }
 
-    public bool HandlePointer(PointerInputKind kind, ScreenPoint point)
+    public bool HandlePointer(PointerInputKind kind, ScreenPoint point, double? timestampMilliseconds = null)
     {
         ArgumentNullException.ThrowIfNull(point);
         switch (kind)
@@ -78,7 +78,7 @@ public sealed class PointerGestureRouter(IComposerCommandSink sink)
                 middleDown = true;
                 if (!enabled || waitingForNeutral || (pressed & 3) == 0 || (pressed & ~3) != 0) return false;
                 var gesture = Guid.NewGuid();
-                if (!sink.TryPost(new BeginPan(gesture, point))) return false;
+                if (!sink.TryPost(new BeginPan(gesture, point, timestampMilliseconds))) return false;
                 activeGesture = gesture;
                 OwnsMiddleSequence = true;
                 return true;
@@ -86,13 +86,13 @@ public sealed class PointerGestureRouter(IComposerCommandSink sink)
                 middleDown = false;
                 var owned = OwnsMiddleSequence;
                 OwnsMiddleSequence = false;
-                if (activeGesture is { } ending && !sink.TryPost(new EndPan(ending, point)))
+                if (activeGesture is { } ending && !sink.TryPost(new EndPan(ending, point, timestampMilliseconds)))
                     sink.RequestCancel(InputCancelReason.QueueOverflow);
                 activeGesture = null;
                 ObserveNeutral();
                 return owned;
             case PointerInputKind.Move:
-                if (activeGesture is { } moving) sink.TryPost(new MovePan(moving, point));
+                if (activeGesture is { } moving) sink.TryPost(new MovePan(moving, point, timestampMilliseconds));
                 return false;
             default: return false;
         }

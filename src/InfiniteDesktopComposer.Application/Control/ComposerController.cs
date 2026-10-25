@@ -1,4 +1,5 @@
 using InfiniteDesktopComposer.Domain;
+using InfiniteDesktopComposer.Application.Motion;
 
 namespace InfiniteDesktopComposer.Application.Control;
 
@@ -11,6 +12,9 @@ public sealed class ComposerController : IDisposable
     private CancellationTokenSource? operation;
     private ScreenPoint? panPointer;
     private CameraState? panCamera;
+    private readonly PanVelocityTracker velocityTracker = new();
+    private InertiaMotion? inertia;
+    private CameraState? inertiaCamera;
     private bool disposed;
 
     public ComposerController(ComposerStateStore store)
@@ -20,12 +24,20 @@ public sealed class ComposerController : IDisposable
     }
 
     public ComposerSnapshot Snapshot => store.Snapshot;
+    public bool IsInertiaRunning { get { lock (gate) return !disposed && Snapshot.Mode == ComposerMode.Inertia && inertia is { IsActive: true }; } }
     public CancellationToken OperationToken
     {
         get { lock (gate) return operation?.Token ?? new CancellationToken(true); }
     }
 
-    public ComposerCommandResult Dispatch(ComposerCommand command)
+    public ComposerCommandResult Dispatch(ComposerCommand command) => DispatchCore(command, false, null);
+
+    // The pump already owns its priority generation. Ordinary queued entries additionally
+    // carry the controller's external-input epoch, checked inside the mutation lock.
+    internal ComposerCommandResult DispatchQueued(ComposerCommand command, long? expectedQueueEpoch = null)
+        => DispatchCore(command, true, expectedQueueEpoch);
+
+    private ComposerCommandResult DispatchCore(ComposerCommand command, bool fromPump, long? expectedQueueEpoch)
     {
         ArgumentNullException.ThrowIfNull(command);
         CancellationTokenSource? cancelled = null;
@@ -35,12 +47,16 @@ public sealed class ComposerController : IDisposable
         {
             var before = Snapshot;
             if (disposed) return Reject("Controller is disposed.", before);
+            if (expectedQueueEpoch is { } expected && expected != before.InputQueueEpoch)
+                return Reject("Queued input predates an external operation boundary.", before);
             var session = before.Session;
             var draft = before.Draft;
             var id = before.OperationId;
             var cancellation = before.LastCancellation;
             var replaceOperation = false;
             Guid? newOperation = null;
+            InertiaMotion? newInertia = null;
+            CameraState? newInertiaCamera = null;
             switch (command)
             {
                 case ReplaceManagedWindows replace:
@@ -63,6 +79,8 @@ public sealed class ComposerController : IDisposable
                         return Reject("Pan requires a fresh identity and pointer.", before);
                     panPointer = begin.Pointer;
                     panCamera = session.Camera;
+                    velocityTracker.Reset();
+                    if (begin.TimestampMilliseconds is { } beginTime) velocityTracker.Record(begin.Pointer, beginTime);
                     session = session.WithMode(ComposerMode.Panning);
                     newOperation = begin.GestureId;
                     replaceOperation = true;
@@ -74,6 +92,8 @@ public sealed class ComposerController : IDisposable
                     if (!TryPanCamera(move.Pointer, out var moveCamera))
                         return Reject("Pan produced a nonfinite position.", before);
                     session = session.WithCamera(moveCamera!);
+                    if (move.TimestampMilliseconds is { } moveTime) velocityTracker.Record(move.Pointer, moveTime);
+                    else velocityTracker.Reset();
                     break;
                 case EndPan end:
                     if (!MatchesPan(before, end.GestureId) || end.Pointer is null)
@@ -81,7 +101,40 @@ public sealed class ComposerController : IDisposable
                     if (!TryPanCamera(end.Pointer, out var endCamera))
                         return Reject("Pan produced a nonfinite position.", before);
                     session = session.WithCamera(endCamera!).WithMode(ComposerMode.Normal);
+                    if (end.TimestampMilliseconds is { } endTime && velocityTracker.TryRelease(end.Pointer, endTime, out var velocity))
+                    {
+                        var candidate = new InertiaMotion(velocity!, endTime);
+                        if (candidate.IsActive)
+                        {
+                            newInertia = candidate;
+                            newInertiaCamera = endCamera;
+                            session = session.WithMode(ComposerMode.Inertia);
+                            newOperation = Guid.NewGuid();
+                        }
+                    }
                     replaceOperation = true;
+                    break;
+                case TickInertia tick:
+                    if (before.Mode != ComposerMode.Inertia || id != tick.OperationId || inertia is null || inertiaCamera is null ||
+                        !inertia.TryAdvance(tick.TimestampMilliseconds, out var frame)) return Reject("Stale or invalid inertia tick.", before);
+                    var inertiaX = inertiaCamera.Position.X - frame!.OffsetX;
+                    var inertiaY = inertiaCamera.Position.Y - frame.OffsetY;
+                    if (!double.IsFinite(inertiaX) || !double.IsFinite(inertiaY))
+                    {
+                        session = session.WithMode(ComposerMode.Normal); replaceOperation = true;
+                        break;
+                    }
+                    session = session.WithCamera(new(new(inertiaX, inertiaY), inertiaCamera.Zoom));
+                    if (frame.Stopped) { session = session.WithMode(ComposerMode.Normal); replaceOperation = true; }
+                    break;
+                case NavigateCamera navigate:
+                    if (before.Version != navigate.ExpectedVersion || session.Workspace.Id != navigate.WorkspaceId ||
+                        before.Mode is ComposerMode.Overview or ComposerMode.Recovery || navigate.TargetCamera is null ||
+                        !session.Windows.Any(w => w.Id == navigate.WindowId && w.PinState is null && w.State == SavedWindowState.Normal))
+                        return Reject("Stale or unavailable navigation target.", before);
+                    session = session.WithCamera(navigate.TargetCamera).WithMode(ComposerMode.Normal);
+                    replaceOperation = true;
+                    cancellation = InputCancelReason.NewOperation;
                     break;
                 case BeginInertia begin:
                     if (before.Mode is ComposerMode.Overview or ComposerMode.Recovery)
@@ -140,11 +193,15 @@ public sealed class ComposerController : IDisposable
             {
                 cancelled = operation;
                 operation = newOperation is null ? null : new CancellationTokenSource();
+                inertia = newInertia;
+                inertiaCamera = newInertiaCamera;
                 id = newOperation;
                 if (newOperation is { } created) usedOperationIds.Add(created);
-                if (session.Mode != ComposerMode.Panning) { panPointer = null; panCamera = null; }
+                if (session.Mode != ComposerMode.Panning) { panPointer = null; panCamera = null; velocityTracker.Reset(); }
             }
-            published = new(before.Version + 1, session, draft, id, cancellation);
+            var invalidateExternalQueue = !fromPump && command is CancelInput or RequestRecovery or SwitchWorkspace or BeginPan or BeginInertia or EnterOverview;
+            published = new(before.Version + 1, session, draft, id, cancellation,
+                before.InputRevision + (replaceOperation ? 1 : 0), before.InputQueueEpoch + (invalidateExternalQueue ? 1 : 0));
             store.Commit(published);
             result = new(true, null, published);
         }
@@ -186,10 +243,11 @@ public sealed class ComposerController : IDisposable
             operation = null;
             panPointer = null;
             panCamera = null;
+            inertia = null; inertiaCamera = null; velocityTracker.Reset();
             var before = Snapshot;
             published = new(before.Version + 1,
                 before.Session.WithMode(before.Mode == ComposerMode.Recovery ? ComposerMode.Recovery : ComposerMode.Normal),
-                null, null, InputCancelReason.Shutdown);
+                null, null, InputCancelReason.Shutdown, before.InputRevision + 1, before.InputQueueEpoch + 1);
             store.Commit(published);
         }
         CancelAndDispose(cancelled);

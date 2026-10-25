@@ -31,7 +31,7 @@ public partial class MainWindow
     private void InitializeControl()
     {
         _controller = new ComposerController(_store);
-        _pump = new ComposerCommandPump(_controller);
+        _pump = new ComposerCommandPump(_controller, enableAutomaticInertia: !_options.SmokeTest);
         _commandSink = new RecoveryCommandSink(_pump, () => _management?.RequestRecovery(), SignalManagedRecovery);
         _input = new WindowsGlobalInputSource(_commandSink);
         _renderQueue = new SnapshotRenderQueue(

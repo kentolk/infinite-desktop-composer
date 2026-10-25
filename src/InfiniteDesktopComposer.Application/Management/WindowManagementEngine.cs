@@ -411,7 +411,7 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
     }
 
     private bool CanManage(ComposerSnapshot live) => initialized && !closed && !journalBlocked && !startup && Volatile.Read(ref recovery) == 0
-        && live.Mode is ComposerMode.Normal or ComposerMode.Panning
+        && live.Mode is ComposerMode.Normal or ComposerMode.Panning or ComposerMode.Inertia
         && (document is not { PendingEntries.Count: > 0 } || document.WorkspaceId == live.Session.Workspace.Id);
     private ManagementState CurrentState() => journalBlocked ? ManagementState.JournalBlocked : Volatile.Read(ref recovery) != 0 ? ManagementState.RecoveryRequired : bindings.Count == 0 ? ManagementState.Ready : ManagementState.Managing;
     private void Block(string message) { journalBlocked = true; RequestRecovery(); Publish(ManagementState.JournalBlocked, [], message); }

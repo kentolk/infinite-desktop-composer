@@ -4,11 +4,13 @@ namespace InfiniteDesktopComposer.Application.Control;
 
 public enum InputCancelReason { User, ModifierReleased, AdditionalModifier, Escape, CaptureLost, InputDisabled, QueueOverflow, WorkspaceChanged, NewOperation, Shutdown }
 public abstract record ComposerCommand;
-public sealed record BeginPan(Guid GestureId, ScreenPoint Pointer) : ComposerCommand;
-public sealed record MovePan(Guid GestureId, ScreenPoint Pointer) : ComposerCommand;
-public sealed record EndPan(Guid GestureId, ScreenPoint Pointer) : ComposerCommand;
+public sealed record BeginPan(Guid GestureId, ScreenPoint Pointer, double? TimestampMilliseconds = null) : ComposerCommand;
+public sealed record MovePan(Guid GestureId, ScreenPoint Pointer, double? TimestampMilliseconds = null) : ComposerCommand;
+public sealed record EndPan(Guid GestureId, ScreenPoint Pointer, double? TimestampMilliseconds = null) : ComposerCommand;
 public sealed record BeginInertia(Guid OperationId) : ComposerCommand;
 public sealed record EndInertia(Guid OperationId) : ComposerCommand;
+public sealed record TickInertia(Guid OperationId, double TimestampMilliseconds) : ComposerCommand;
+public sealed record NavigateCamera(long ExpectedVersion, Guid WorkspaceId, Guid WindowId, CameraState TargetCamera) : ComposerCommand;
 public sealed record EnterOverview : ComposerCommand;
 public sealed record CancelInput(InputCancelReason Reason) : ComposerCommand;
 public sealed record RequestRecovery : ComposerCommand;
@@ -30,7 +32,7 @@ public sealed record FinishManagedRecovery(long ExpectedVersion, Guid WorkspaceI
 
 /// <summary>Immutable runtime state; Mode has one authority in Session.</summary>
 public sealed record ComposerSnapshot(long Version, WorkspaceSession Session, OverviewDraft? Draft,
-    Guid? OperationId, InputCancelReason? LastCancellation)
+    Guid? OperationId, InputCancelReason? LastCancellation, long InputRevision = 0, long InputQueueEpoch = 0)
 {
     public ComposerMode Mode => Session.Mode;
 }
