@@ -56,10 +56,10 @@ public sealed record CapturedWindow
     { this.Identity = Identity ?? throw new ArgumentNullException(nameof(Identity)); this.ScreenBounds = ManagementValidation.Rect(ScreenBounds); this.Placement = Placement ?? throw new ArgumentNullException(nameof(Placement)); this.State = ManagementValidation.Defined(State); }
     public NativeWindowIdentity Identity { get; } public PixelRect ScreenBounds { get; } public NativePlacementState Placement { get; } public SavedWindowState State { get; }
 }
-public enum MotionOutcome { Applied, NotFound, IdentityMismatch, Ineligible, NonNormal, NoMonitors, NoParkingSlot, Unrepresentable, Ambiguous, NativeFailure, VerificationFailed, Cancelled, JournalFailure, Blocked }
+public enum MotionOutcome { Applied, NotFound, IdentityMismatch, Ineligible, NonNormal, NoMonitors, NoParkingSlot, Unrepresentable, Ambiguous, NativeFailure, VerificationFailed, Cancelled, JournalFailure, Blocked, Conflict }
 public sealed record MotionResult(Guid WindowId, MotionOutcome Outcome, string? Message = null, int? NativeError = null, PixelRect? ObservedBounds = null);
 public sealed record CaptureResult(CapturedWindow? Window, MotionOutcome Outcome, string? Message = null, int? NativeError = null);
-public sealed record NativeMove(Guid WindowId, NativeWindowIdentity Identity, PixelRect Target);
+public sealed record NativeMove(Guid WindowId, NativeWindowIdentity Identity, PixelRect Target, PixelRect? ExpectedBounds = null);
 public sealed record RecoveryEntry
 {
     public RecoveryEntry(Guid WindowId, NativeWindowIdentity Identity, PixelRect OriginalScreenBounds, NativePlacementState OriginalPlacement, SavedWindowState OriginalState)

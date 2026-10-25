@@ -131,6 +131,18 @@ public sealed class WindowsWindowMotionPlatform(DiagnosticOptions options) : IWi
             var outcome = cancellationToken.IsCancellationRequested ? MotionOutcome.Cancelled : Validate(move.Identity, out _);
             if (outcome == MotionOutcome.Applied && (NativeMethods.IsIconic(Handle(move.Identity)) || NativeMethods.IsZoomed(Handle(move.Identity))))
                 outcome = MotionOutcome.NonNormal;
+            if (outcome == MotionOutcome.Applied && move.ExpectedBounds is { } expected)
+            {
+                var observed = Observe(move.Identity);
+                if (observed.Window is null) outcome = observed.Outcome;
+                else if (observed.Window.State != SavedWindowState.Normal) outcome = MotionOutcome.NonNormal;
+                else if (observed.Window.ScreenBounds != expected)
+                {
+                    results[move.WindowId] = new(move.WindowId, MotionOutcome.Conflict,
+                        "Window geometry changed before native admission.", ObservedBounds: observed.Window.ScreenBounds);
+                    continue;
+                }
+            }
             if (outcome != MotionOutcome.Applied) { results[move.WindowId] = new(move.WindowId, outcome); continue; }
             admitted.Add(move);
             if (batchFailed) continue;
@@ -152,6 +164,17 @@ public sealed class WindowsWindowMotionPlatform(DiagnosticOptions options) : IWi
         var valid = Validate(move.Identity, out var facts);
         if (valid != MotionOutcome.Applied) return new(move.WindowId, valid);
         if (facts!.IsMinimized || facts.IsMaximized) return new(move.WindowId, MotionOutcome.NonNormal);
+        if (move.ExpectedBounds is { } expected)
+        {
+            var observed = Observe(move.Identity);
+            if (observed.Window is null) return new(move.WindowId, observed.Outcome, observed.Message, observed.NativeError);
+            if (observed.Window.State != SavedWindowState.Normal) return new(move.WindowId, MotionOutcome.NonNormal);
+            // EndDeferWindowPos can fail after applying this entry. Acknowledge its exact
+            // target instead of mistaking our completed move for an external conflict.
+            if (observed.Window.ScreenBounds == move.Target) return Verify(move.WindowId, move.Identity, move.Target);
+            if (observed.Window.ScreenBounds != expected) return new(move.WindowId, MotionOutcome.Conflict,
+                "Window geometry changed before single native admission.", ObservedBounds: observed.Window.ScreenBounds);
+        }
         if (!MovementNativeMethods.SetWindowPos(Handle(move.Identity), 0, move.Target.Left, move.Target.Top,
             checked((int)move.Target.Width), checked((int)move.Target.Height), MovementNativeMethods.MoveFlags))
             return new(move.WindowId, MotionOutcome.NativeFailure, NativeError: Marshal.GetLastPInvokeError());

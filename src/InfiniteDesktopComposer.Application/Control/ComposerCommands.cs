@@ -11,7 +11,20 @@ public sealed record BeginInertia(Guid OperationId) : ComposerCommand;
 public sealed record EndInertia(Guid OperationId) : ComposerCommand;
 public sealed record TickInertia(Guid OperationId, double TimestampMilliseconds) : ComposerCommand;
 public sealed record NavigateCamera(long ExpectedVersion, Guid WorkspaceId, Guid WindowId, CameraState TargetCamera) : ComposerCommand;
-public sealed record EnterOverview : ComposerCommand;
+public sealed record EnterOverview(long? ExpectedVersion = null, long? ExpectedInputRevision = null) : ComposerCommand;
+public sealed record EditOverviewBounds(Guid DraftId, Guid WindowId, VirtualRect Bounds) : ComposerCommand;
+public sealed record BeginOverviewApply(Guid DraftId, long ExpectedVersion) : ComposerCommand;
+public sealed record FinishOverviewApply : ComposerCommand
+{
+    public FinishOverviewApply(Guid DraftId, IReadOnlyList<WindowPlacement> Windows)
+    {
+        ArgumentNullException.ThrowIfNull(Windows);
+        this.DraftId = DraftId;
+        this.Windows = Array.AsReadOnly(Windows.ToArray());
+    }
+    public Guid DraftId { get; }
+    public IReadOnlyList<WindowPlacement> Windows { get; }
+}
 public sealed record CancelInput(InputCancelReason Reason) : ComposerCommand;
 public sealed record RequestRecovery : ComposerCommand;
 public sealed record CompleteRecovery : ComposerCommand;

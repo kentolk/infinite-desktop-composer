@@ -15,6 +15,7 @@ public sealed class ComposerController : IDisposable
     private readonly PanVelocityTracker velocityTracker = new();
     private InertiaMotion? inertia;
     private CameraState? inertiaCamera;
+    private bool overviewApplying;
     private bool disposed;
 
     public ComposerController(ComposerStateStore store)
@@ -151,13 +152,41 @@ public sealed class ComposerController : IDisposable
                     session = session.WithMode(ComposerMode.Normal);
                     replaceOperation = true;
                     break;
-                case EnterOverview:
+                case EnterOverview enter:
                     if (before.Mode is ComposerMode.Recovery or ComposerMode.Overview)
                         return Reject("Overview is blocked in the current mode.", before);
+                    if (enter.ExpectedVersion is { } overviewVersion && overviewVersion != before.Version ||
+                        enter.ExpectedInputRevision is { } overviewRevision && overviewRevision != before.InputRevision)
+                        return Reject("Overview entry was superseded by newer state or input.", before);
                     draft = new OverviewDraft(session.WithMode(ComposerMode.Normal));
                     session = session.WithMode(ComposerMode.Overview);
+                    newOperation = draft.Id;
+                    overviewApplying = false;
                     replaceOperation = true;
                     if (id is not null) cancellation = InputCancelReason.NewOperation;
+                    break;
+                case EditOverviewBounds edit:
+                    if (before.Mode != ComposerMode.Overview || draft?.Id != edit.DraftId || overviewApplying || edit.Bounds is null ||
+                        edit.Bounds.Size.Width < 64 || edit.Bounds.Size.Height < 48 ||
+                        !draft.Layout.Windows.Any(w => w.Id == edit.WindowId && w.PinState is null && w.State == SavedWindowState.Normal))
+                        return Reject("Stale or read-only Overview card.", before);
+                    draft = draft.WithWindowBounds(edit.WindowId, edit.Bounds);
+                    break;
+                case BeginOverviewApply apply:
+                    if (before.Mode != ComposerMode.Overview || draft?.Id != apply.DraftId || before.Version != apply.ExpectedVersion || overviewApplying)
+                        return Reject("Stale or already applying Overview.", before);
+                    overviewApplying = true;
+                    break;
+                case FinishOverviewApply finish:
+                    if (before.Mode != ComposerMode.Overview || draft?.Id != finish.DraftId || !overviewApplying ||
+                        finish.Windows.Count != session.Windows.Count || finish.Windows.Any(w => w is null ||
+                            !session.Windows.Any(original => original.Id == w.Id && original.WorkspaceId == w.WorkspaceId &&
+                                original.MatchRule == w.MatchRule && original.PinState == w.PinState && original.AutoLaunch == w.AutoLaunch && original.LaunchProfile == w.LaunchProfile)) ||
+                        finish.Windows.Select(w => w.Id).Distinct().Count() != finish.Windows.Count)
+                        return Reject("Stale or invalid Overview completion.", before);
+                    session = new(session.Workspace, session.Camera, finish.Windows, ComposerMode.Normal);
+                    draft = null;
+                    replaceOperation = true;
                     break;
                 case CancelInput cancel:
                     if (!Enum.IsDefined(cancel.Reason)) return Reject("Unknown cancellation reason.", before);
@@ -191,6 +220,7 @@ public sealed class ComposerController : IDisposable
 
             if (replaceOperation)
             {
+                if (session.Mode != ComposerMode.Overview) overviewApplying = false;
                 cancelled = operation;
                 operation = newOperation is null ? null : new CancellationTokenSource();
                 inertia = newInertia;
