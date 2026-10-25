@@ -14,7 +14,7 @@
       <StackPanel>
         <TextBlock Text="INFINITE DESKTOP COMPOSER" FontSize="11" FontWeight="Bold" Foreground="#526B92" />
         <TextBlock Text="Диагностика рабочего стола" FontSize="28" FontWeight="SemiBold" Margin="0,4,0,5" />
-        <TextBlock Text="Фаза 7 · Инерция и навигация камерой" Foreground="#60718A" />
+        <TextBlock Text="Фаза 8 · Overview и черновик раскладки" Foreground="#60718A" />
       </StackPanel>
       <Button x:Name="RefreshButton" Grid.Column="1" Content="Обновить снимок" Click="OnRefreshClick" VerticalAlignment="Center"
               Padding="20,11" Foreground="White" Background="#285AC3" BorderThickness="0" Cursor="Hand" />
@@ -45,6 +45,7 @@
           <Button x:Name="ManageSelectedButton" Content="Управлять выбранными" Click="OnManageSelectedClick" IsEnabled="False" Padding="10,4" Margin="0,0,8,0" />
           <ComboBox x:Name="ManagedWindowsList" DisplayMemberPath="Label" Width="330" SelectionChanged="OnManagedSelectionChanged" Margin="0,0,8,0" />
           <Button x:Name="NavigateSelectedButton" Content="К окну" Click="OnNavigateSelectedClick" IsEnabled="False" Padding="10,4" Margin="0,0,6,0" />
+          <Button x:Name="OverviewButton" Content="Overview" Click="OnOverviewClick" IsEnabled="False" Padding="10,4" Margin="0,0,6,0" />
           <Button x:Name="PinSelectedButton" Content="Закрепить" Click="OnPinSelectedClick" IsEnabled="False" Padding="10,4" Margin="0,0,6,0" />
           <Button x:Name="UnpinSelectedButton" Content="Открепить" Click="OnUnpinSelectedClick" IsEnabled="False" Padding="10,4" Margin="0,0,6,0" />
           <Button x:Name="RestoreManagedButton" Content="Восстановить / повторить" Click="OnRestoreManagedClick" IsEnabled="False" Padding="10,4" />

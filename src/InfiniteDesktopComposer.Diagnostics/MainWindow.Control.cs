@@ -159,6 +159,7 @@ public partial class MainWindow
         _closed = true;
         _lifetime.Cancel();
         _pump.RequestCancel(InputCancelReason.Shutdown);
+        CloseOverview();
         SetInputControls();
         CompleteRecoveryButton.IsEnabled = RefreshButton.IsEnabled = false;
         _store.Changed -= OnComposerChanged;

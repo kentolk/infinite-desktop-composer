@@ -23,7 +23,7 @@ public partial class MainWindow
 
     private async Task InitializeManagementAsync(string? isolatedPath = null)
     {
-        if (_options.SmokeTest && !_options.MovementSmoke) return;
+        if (_options.SmokeTest && !_options.MovementSmoke && !_options.OverviewSmoke) return;
         try
         {
             var path = isolatedPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -93,6 +93,8 @@ public partial class MainWindow
         ManageSelectedButton.IsEnabled = active;
         PinSelectedButton.IsEnabled = UnpinSelectedButton.IsEnabled = active && ManagedWindowsList.SelectedItem is ManagedRow;
         NavigateSelectedButton.IsEnabled = available && ManagedWindowsList.SelectedItem is ManagedRow
+            && _controller.Snapshot.Mode is ComposerMode.Normal or ComposerMode.Inertia;
+        OverviewButton.IsEnabled = available && _store.Snapshot.Session.Windows.Count > 0
             && _controller.Snapshot.Mode is ComposerMode.Normal or ComposerMode.Inertia;
         RestoreManagedButton.IsEnabled = !_closed && !_managementBusy && !_options.SmokeTest && RecoveryUiPolicy.CanRestore(_management?.Snapshot);
     }

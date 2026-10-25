@@ -25,6 +25,7 @@ public sealed partial class WindowManagementEngine
                 var captures = new Dictionary<Guid, CaptureResult>();
                 var windows = live.Session.Windows.ToArray();
                 var external = new Dictionary<Guid, Observation>();
+                var topology = platform.ReadTopology();
                 for (var index = 0; index < windows.Length; index++)
                 {
                     var placement = windows[index];
@@ -38,7 +39,10 @@ public sealed partial class WindowManagementEngine
                     var anchor = previous is { HasNormal: true } ? previous.Camera : live.Session.Camera;
                     if (!TryRebase(placement, actual, anchor, out var rebased)) continue;
                     if (placement.PinState is { } pin)
-                        rebased = rebased!.Pin(new(new(actual.ScreenBounds.Left, actual.ScreenBounds.Top), pin.MonitorId));
+                    {
+                        MonitorPinGeometry.TryCapture(actual.ScreenBounds, topology, out var actualMonitor);
+                        rebased = rebased!.Pin(new(new(actual.ScreenBounds.Left, actual.ScreenBounds.Top), actualMonitor?.MonitorId ?? pin.MonitorId));
+                    }
                     windows[index] = rebased!;
                     external[placement.Id] = new(actual.ScreenBounds, anchor, actual.State, true);
                 }
@@ -47,7 +51,14 @@ public sealed partial class WindowManagementEngine
                 if (!windows.SequenceEqual(live.Session.Windows))
                 {
                     if (!controller.Dispatch(new ReplaceManagedWindows(live.Version, live.Session.Workspace.Id, windows)).Applied) continue;
-                    foreach (var pair in external) observations[pair.Key] = pair.Value;
+                    foreach (var pair in external)
+                    {
+                        observations[pair.Key] = pair.Value;
+                        var updated = windows.Single(w => w.Id == pair.Key);
+                        if (updated.PinState is not null && !MonitorPinGeometry.TryCapture(pair.Value.Bounds, topology, out _))
+                        { monitorPins.Remove(pair.Key); monitorRecapture.Add(pair.Key); }
+                        else UpdateMonitorAnchor(updated, pair.Value.Bounds, topology);
+                    }
                     live = controller.Snapshot;
                 }
                 if (live.InputRevision != revision) return new(false, null, [], "Newer input superseded Overview.");
@@ -94,6 +105,7 @@ public sealed partial class WindowManagementEngine
             var results = new Dictionary<Guid, MotionResult>();
             var moves = new List<NativeMove>();
             var desired = new Dictionary<Guid, WindowPlacement>();
+            var parkedTargets = new HashSet<Guid>();
             var acknowledged = new Dictionary<Guid, Observation>();
             var topology = platform.ReadTopology();
             foreach (var edited in draft.Layout.Windows)
@@ -125,6 +137,7 @@ public sealed partial class WindowManagementEngine
                 var target = projection.NativeBounds;
                 if (target is null || !Bounded(target.Value))
                 {
+                    parkedTargets.Add(edited.Id);
                     var width = Math.Round(bounds.Size.Width, MidpointRounding.AwayFromZero);
                     var height = Math.Round(bounds.Size.Height, MidpointRounding.AwayFromZero);
                     target = width is >= 1 and <= 60000 && height is >= 1 and <= 60000
@@ -151,8 +164,22 @@ public sealed partial class WindowManagementEngine
                     else
                     {
                         if (ack.Outcome == MotionOutcome.Applied) ack = ack with { Outcome = MotionOutcome.VerificationFailed, Message = "Native target was not confirmed." };
-                        if (actual.Window is { } observed && actual.Outcome == MotionOutcome.Applied)
-                            ReconcileOverviewActual(windows[move.WindowId], observed, live.Session.Camera, windows, acknowledged);
+                        // An unchanged baseline can be a self-parking rectangle, not world geometry.
+                        // A failed no-op never replaces the authoritative source with that rectangle.
+                        if (actual.Window is { } observed && actual.Outcome == MotionOutcome.Applied &&
+                            (observed.State != SavedWindowState.Normal || observed.ScreenBounds != move.ExpectedBounds))
+                        {
+                            if (parkedTargets.Contains(move.WindowId) && ack.Outcome == MotionOutcome.VerificationFailed &&
+                                ack.ObservedBounds == observed.ScreenBounds && observed.State == SavedWindowState.Normal)
+                            {
+                                // A confirmed self-parking resize can supply its actual size, never a world position.
+                                var targetWorld = desired[move.WindowId];
+                                windows[move.WindowId] = targetWorld.Move(new(targetWorld.Bounds.Position,
+                                    new(observed.ScreenBounds.Width, observed.ScreenBounds.Height)));
+                                acknowledged[move.WindowId] = new(observed.ScreenBounds, live.Session.Camera, SavedWindowState.Normal, true);
+                            }
+                            else ReconcileOverviewActual(windows[move.WindowId], observed, live.Session.Camera, windows, acknowledged);
+                        }
                     }
                     results[move.WindowId] = ack;
                 }

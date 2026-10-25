@@ -41,6 +41,7 @@ public partial class MainWindow : Window
             }
             if (_options.GeometrySmoke) await RunGeometrySmokeAsync();
             if (_options.MovementSmoke) await RunMovementSmokeAsync();
+            if (_options.OverviewSmoke) await RunOverviewSmokeAsync();
             await SaveSmokeAndCloseAsync();
         }
     }
@@ -135,6 +136,8 @@ public partial class MainWindow : Window
                 schemaVersion = 3,
                 movementSmokeRequested = _options.MovementSmoke,
                 movementSmoke = _movementSmoke,
+                overviewSmokeRequested = _options.OverviewSmoke,
+                overviewSmoke = _overviewSmoke,
                 geometrySmokeRequested = _options.GeometrySmoke,
                 geometrySmoke = _geometrySmoke,
                 inputStarted = _input.IsRunning,
@@ -188,7 +191,7 @@ public partial class MainWindow : Window
                 png.Save(stream);
             }
 
-            exitCode = meaningful && (!_options.ControlSmoke || _controlSmoke?.Passed == true) && (!_options.GeometrySmoke || _geometrySmoke?.Passed == true) && (!_options.MovementSmoke || _movementSmoke?.Passed == true) && !_input.IsRunning ? 0 : 1;
+            exitCode = meaningful && (!_options.ControlSmoke || _controlSmoke?.Passed == true) && (!_options.GeometrySmoke || _geometrySmoke?.Passed == true) && (!_options.MovementSmoke || _movementSmoke?.Passed == true) && (!_options.OverviewSmoke || _overviewSmoke?.Passed == true) && !_input.IsRunning ? 0 : 1;
         }
         catch (Exception)
         {

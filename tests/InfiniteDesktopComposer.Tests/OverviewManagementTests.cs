@@ -42,6 +42,31 @@ public sealed class OverviewManagementTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AdjustedSelfParkingSizeRetainsDesiredWorldPosition(bool initiallyParked)
+    {
+        await using var f = await Fixture.Create();
+        if (initiallyParked) { ManagementTests.Pan(f.Controller, 100000); await f.Drain(); }
+        var open = await f.Open();
+        var desired = new VirtualRect(new(initiallyParked ? 1500 : 100000, 800), new(400, 250));
+        Assert.True(f.Controller.Dispatch(new EditOverviewBounds(open.DraftId!.Value, f.Id, desired)).Applied);
+        f.Platform.Moves.Clear(); f.Platform.AdjustHandle = 1;
+        Assert.Equal(MotionOutcome.VerificationFailed, Assert.Single(await f.Apply(open)).Outcome);
+        var acknowledged = f.Platform.Nodes[1].Bounds;
+        await f.Drain();
+        var actual = f.Controller.Snapshot.Session.Windows[0].Bounds;
+        Assert.Equal(desired.Position, actual.Position);
+        Assert.Equal(new VirtualSize(410, 250), actual.Size);
+        Assert.Equal(acknowledged, f.Platform.Nodes[1].Bounds);
+        Assert.Single(f.Platform.Moves);
+        f.Platform.AdjustHandle = 0;
+        ManagementTests.Pan(f.Controller, initiallyParked ? -100000 : 100000); await f.Drain();
+        Assert.Equal(new PixelRect(initiallyParked ? 1500 : 0, 800, initiallyParked ? 1910 : 410, 1050), f.Platform.Nodes[1].Bounds);
+        Assert.Equal(desired.Position, f.Controller.Snapshot.Session.Windows[0].Bounds.Position);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ExternalMoveOrResizeIsConflictAndCannotJumpBack(bool resize)
@@ -119,6 +144,50 @@ public sealed class OverviewManagementTests
         Assert.Equal(MotionOutcome.Applied, Assert.Single(await f.Apply(open)).Outcome); await f.Drain();
         Assert.Equal(target.Position.X + 500, f.Controller.Snapshot.Session.Windows[0].Bounds.Position.X);
         Assert.NotEqual(f.Platform.Nodes[1].Bounds.Left, f.Controller.Snapshot.Session.Windows[0].Bounds.Position.X);
+    }
+
+    [Fact]
+    public async Task FailedUnmovedParkedApplyRetainsAuthoritativeWorldPosition()
+    {
+        await using var f = await Fixture.Create();
+        ManagementTests.Pan(f.Controller, 100000); await f.Drain();
+        var source = f.Controller.Snapshot.Session.Windows[0];
+        var parked = f.Platform.Nodes[1].Bounds;
+        var open = await f.Open();
+        Assert.True(f.Controller.Dispatch(new EditOverviewBounds(open.DraftId!.Value, f.Id,
+            new(new(source.Bounds.Position.X + 500, source.Bounds.Position.Y + 300), source.Bounds.Size))).Applied);
+        f.Platform.FailHandle = 1;
+        Assert.Equal(MotionOutcome.NativeFailure, Assert.Single(await f.Apply(open)).Outcome);
+        await f.Drain();
+        Assert.Equal(parked, f.Platform.Nodes[1].Bounds);
+        Assert.Equal(source.Bounds, f.Controller.Snapshot.Session.Windows[0].Bounds);
+        f.Platform.FailHandle = 0;
+        ManagementTests.Pan(f.Controller, -100000); await f.Drain();
+        Assert.Equal(new PixelRect(1000, 500, 1300, 700), f.Platform.Nodes[1].Bounds);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExternalPinnedMoveBeforeOverviewRefreshesReturnAnchor(bool crossMonitor)
+    {
+        var store = ManagementTests.Store(); using var controller = new ComposerController(store);
+        var platform = new ManagementTests.Platform([]) { Topology = LifecycleManagementTests.Topology(true) };
+        await using var engine = new WindowManagementEngine(controller, store, platform, new ManagementTests.Journal([]));
+        await engine.InitializeAsync(TestContext.Current.CancellationToken);
+        await engine.ManageAsync([new(1, 10, "fixture.exe", "fixture")], TestContext.Current.CancellationToken);
+        await engine.DrainAsync(TestContext.Current.CancellationToken);
+        var id = Assert.Single(engine.Snapshot.ManagedWindowIds);
+        await engine.SetPinnedAsync(id, true, TestContext.Current.CancellationToken);
+        await engine.DrainAsync(TestContext.Current.CancellationToken);
+        var moved = crossMonitor ? new PixelRect(2200, 240, 2700, 540) : new PixelRect(500, 240, 1000, 540);
+        platform.Bounds = moved;
+        var open = await engine.BeginOverviewAsync(TestContext.Current.CancellationToken);
+        Assert.True(open.Applied);
+        controller.Dispatch(new CancelInput(InputCancelReason.Escape));
+        await engine.DrainAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(moved, platform.Bounds);
+        Assert.Equal(crossMonitor ? "monitor-B" : "monitor-A", Assert.Single(controller.Snapshot.Session.Windows).PinState!.MonitorId);
     }
 
     [Fact]
