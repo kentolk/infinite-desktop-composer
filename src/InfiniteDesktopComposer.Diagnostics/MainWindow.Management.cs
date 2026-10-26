@@ -25,20 +25,22 @@ public partial class MainWindow
 
     private async Task InitializeManagementAsync(string? isolatedPath = null, bool useSqlite = false)
     {
-        if (_options.SmokeTest && !_options.MovementSmoke && !_options.OverviewSmoke && !_options.SessionSmoke) return;
+        if (_options.SmokeTest && !_options.MovementSmoke && !_options.OverviewSmoke && !_options.SessionSmoke && !_options.DesktopSmoke) return;
         try
         {
-            var path = isolatedPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "InfiniteDesktopComposer", "recovery-v1.json");
+            var path = isolatedPath ?? Path.Combine(_options.DataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "InfiniteDesktopComposer"), "recovery-v1.json");
             IRecoveryJournal journal;
             if (!_options.SmokeTest || useSqlite)
             {
                 _workspaceStorage = await Task.Run(() => new SqliteWorkspaceStore(Path.Combine(Path.GetDirectoryName(path)!, "workspaces-v1.db"), path));
+                if (_closed) { await _workspaceStorage.DisposeAsync(); _workspaceStorage = null; return; }
                 journal = _workspaceStorage.RecoveryJournal;
             }
             else journal = new AtomicFileRecoveryJournal(path);
+            _motionPlatform = new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId));
             _management = new WindowManagementEngine(_controller, _store,
-                new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId)), journal,
+                _motionPlatform, journal,
                 _options.SmokeTest ? null : new WindowsWindowEventSource());
             _management.Changed += OnManagementChanged;
             await _management.InitializeAsync();

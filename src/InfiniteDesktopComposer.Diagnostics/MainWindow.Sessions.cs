@@ -30,6 +30,7 @@ public partial class MainWindow
             () => new Infrastructure.Windows.Management.WindowsWindowMotionPlatform(new(Environment.ProcessId)).ReadPlacementTopology());
         _sessions.Changed += OnSessionsChanged;
         await _sessions.InitializeAsync(_lifetime.Token);
+        _motionPlatform?.UpdateUserExclusions(_sessions.Settings.Desktop.ExcludedProcessNames, _sessions.Settings.Desktop.ExcludedClassNames);
         var hotkey = _sessions.Settings.Hotkey;
         HotkeyControl.IsChecked = hotkey.Modifiers.HasFlag(InputModifiers.Control);
         HotkeyAlt.IsChecked = hotkey.Modifiers.HasFlag(InputModifiers.Alt);
@@ -45,6 +46,7 @@ public partial class MainWindow
         if (_closed || _sessions is null || _management?.Snapshot.State is not (ManagementState.Ready or ManagementState.Managing)) return;
         _startupSessionPending = false;
         await _sessions.RestoreLastActiveAsync(_lifetime.Token);
+        ApplyDesktopPreferences(_sessions.Settings.Desktop);
     }
 
     private void OnSessionsChanged(object? sender, EventArgs e)

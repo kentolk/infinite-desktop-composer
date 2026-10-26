@@ -30,6 +30,8 @@ public partial class MainWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (_hostInitialized) return;
+        _hostInitialized = true;
         await RefreshAsync();
         if (!_options.SmokeTest) await InitializeManagementAsync();
         StartCandidateRefresh();
@@ -43,6 +45,7 @@ public partial class MainWindow : Window
             if (_options.MovementSmoke) await RunMovementSmokeAsync();
             if (_options.OverviewSmoke) await RunOverviewSmokeAsync();
             if (_options.SessionSmoke) await RunSessionSmokeAsync();
+            if (_options.DesktopSmoke) await RunDesktopSmokeAsync();
             await SaveSmokeAndCloseAsync();
         }
     }
@@ -64,7 +67,7 @@ public partial class MainWindow : Window
         var token = _lifetime.Token;
         try
         {
-            var options = new DiagnosticOptions(Environment.ProcessId);
+            var options = DesktopDiagnosticOptions();
             var result = await Task.Run(() => _catalog.Scan(options, token), token);
             if (_closed || token.IsCancellationRequested)
             {
@@ -134,13 +137,15 @@ public partial class MainWindow : Window
             var meaningful = result is not null && result.Windows.Count > 0 && result.Monitors.Count > 0;
             var report = new
             {
-                schemaVersion = 3,
+                schemaVersion = _options.DesktopSmoke ? 4 : 3,
                 movementSmokeRequested = _options.MovementSmoke,
                 movementSmoke = _movementSmoke,
                 overviewSmokeRequested = _options.OverviewSmoke,
                 overviewSmoke = _overviewSmoke,
                 sessionSmokeRequested = _options.SessionSmoke,
                 sessionSmoke = _sessionSmoke,
+                desktopSmokeRequested = _options.DesktopSmoke,
+                desktopSmoke = _desktopSmoke,
                 geometrySmokeRequested = _options.GeometrySmoke,
                 geometrySmoke = _geometrySmoke,
                 inputStarted = _input.IsRunning,
@@ -194,7 +199,7 @@ public partial class MainWindow : Window
                 png.Save(stream);
             }
 
-            exitCode = meaningful && (!_options.ControlSmoke || _controlSmoke?.Passed == true) && (!_options.GeometrySmoke || _geometrySmoke?.Passed == true) && (!_options.MovementSmoke || _movementSmoke?.Passed == true) && (!_options.OverviewSmoke || _overviewSmoke?.Passed == true) && (!_options.SessionSmoke || _sessionSmoke?.Passed == true) && !_input.IsRunning ? 0 : 1;
+            exitCode = meaningful && (!_options.ControlSmoke || _controlSmoke?.Passed == true) && (!_options.GeometrySmoke || _geometrySmoke?.Passed == true) && (!_options.MovementSmoke || _movementSmoke?.Passed == true) && (!_options.OverviewSmoke || _overviewSmoke?.Passed == true) && (!_options.SessionSmoke || _sessionSmoke?.Passed == true) && (!_options.DesktopSmoke || _desktopSmoke?.Passed == true) && !_input.IsRunning ? 0 : 1;
         }
         catch (Exception)
         {

@@ -14,7 +14,7 @@ namespace InfiniteDesktopComposer.Diagnostics;
 public partial class MainWindow
 {
     private readonly ComposerStateStore _store = new(new WorkspaceSession(
-        new WorkspaceIdentity(Guid.NewGuid(), "Диагностическое пространство"),
+        new WorkspaceIdentity(Guid.NewGuid(), "Рабочее"),
         new CameraState(new VirtualPoint(0, 0), 1), Array.Empty<WindowPlacement>()));
     private ComposerController _controller = null!;
     private ComposerCommandPump _pump = null!;
@@ -76,6 +76,7 @@ public partial class MainWindow
         RenderGeometry(camera);
         CompleteRecoveryButton.IsEnabled = false; // Only the engine acknowledges durable recovery.
         SetManagementControls();
+        UpdateDesktopHud(snapshot);
     }
 
     private void SetInputControls()
@@ -110,7 +111,7 @@ public partial class MainWindow
                         : $"Ввод не включён · код ОС: {result.NativeError?.ToString() ?? "—"} · {result.Message ?? "ошибка регистрации"}";
                 if (result.Started && _sessions is not null)
                 {
-                    try { await _sessions.SaveSettingsAsync(new(hotkey, _sessions.Settings.LaunchPolicy, _sessions.Settings.AutoRestoreLastActive), _lifetime.Token); }
+                    try { await _sessions.SaveSettingsAsync(new(hotkey, _sessions.Settings.LaunchPolicy, _sessions.Settings.AutoRestoreLastActive, _sessions.Settings.Desktop), _lifetime.Token); }
                     catch (Exception exception) { if (!_closed) ManagementResultsText.Text = "Настройка действует, но не сохранена: " + exception.Message; }
                 }
             }
@@ -159,6 +160,10 @@ public partial class MainWindow
 
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
+        if (!_options.SmokeTest && !_exitRequested && _tray is not null)
+        {
+            e.Cancel = true; Hide(); StopCandidateRefresh(); return;
+        }
         if (_cleanupComplete) return;
         e.Cancel = true;
         if (_closed) return;
@@ -166,11 +171,20 @@ public partial class MainWindow
         _lifetime.Cancel();
         _pump.RequestCancel(InputCancelReason.Shutdown);
         CloseOverview();
+        _settingsWindow?.Close();
+        _pickerWindow?.Close();
         SetInputControls();
         CompleteRecoveryButton.IsEnabled = RefreshButton.IsEnabled = false;
         _store.Changed -= OnComposerChanged;
         _renderQueue.Stop();
         _hostSource?.RemoveHook(HostWindowProcedure);
+        // An Exit click may arrive while initial scan/SQLite loading is awaiting I/O.
+        // Keep its resources owned until the startup task has observed cancellation.
+        if (_hostStartupTask is { } startupTask)
+        {
+            try { await startupTask; }
+            catch (Exception) { /* The startup path already reports its own failure. */ }
+        }
         // Await rather than block the dispatcher: StartAsync/StopAsync may still be completing.
         await _inputLifecycle.WaitAsync();
         try
@@ -196,6 +210,7 @@ public partial class MainWindow
                 if (_options.SmokeTest) ((App)System.Windows.Application.Current).MarkSmokeFailed();
             }
             _controller.Dispose();
+            DisposeDesktopShell();
             _cleanupComplete = true;
             // Stop/Dispose may complete synchronously. Re-enter Close only after this
             // Closing event has returned and WPF has applied e.Cancel.

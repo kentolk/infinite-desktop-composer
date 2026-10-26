@@ -6,6 +6,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <!-- NotifyIcon is hosted by WPF; retain the existing PMv2 manifest and WPF startup. -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <ProjectReference Include="../InfiniteDesktopComposer.Application/InfiniteDesktopComposer.Application.csproj" />
     <ProjectReference Include="../InfiniteDesktopComposer.Infrastructure.Windows/InfiniteDesktopComposer.Infrastructure.Windows.csproj" />
   </ItemGroup>

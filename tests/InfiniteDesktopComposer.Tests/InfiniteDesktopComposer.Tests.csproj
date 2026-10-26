@@ -17,5 +17,6 @@
     <ProjectReference Include="../../src/InfiniteDesktopComposer.Application/InfiniteDesktopComposer.Application.csproj" />
     <Using Include="Xunit" />
     <Compile Include="../../src/InfiniteDesktopComposer.Diagnostics/RecoveryCommandSink.cs" Link="Host/RecoveryCommandSink.cs" />
+    <Compile Include="../../src/InfiniteDesktopComposer.Diagnostics/OverviewEditorGeometry.cs" Link="Host/OverviewEditorGeometry.cs" />
   </ItemGroup>
 </Project>

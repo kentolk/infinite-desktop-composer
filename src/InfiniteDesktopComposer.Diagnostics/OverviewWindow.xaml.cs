@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using InfiniteDesktopComposer.Application.Control;
+using InfiniteDesktopComposer.Application.Coordinates;
 using InfiniteDesktopComposer.Application.Management;
 using InfiniteDesktopComposer.Application.Overview;
 using InfiniteDesktopComposer.Domain;
@@ -30,13 +31,13 @@ public partial class OverviewWindow : Window
     private Interaction? interaction;
 
     internal OverviewWindow(ComposerController controller, ComposerStateStore store, WindowManagementEngine management,
-        OverviewOpenResult opened, bool redactTitles = false, bool forceFallback = false)
+        OverviewOpenResult opened, bool redactTitles = false, bool forceFallback = false, DesktopTopology? topology = null)
     {
         if (!opened.Applied || opened.DraftId is null) throw new ArgumentException("An admitted draft is required.", nameof(opened));
         this.controller = controller; this.store = store; this.management = management;
         draftId = opened.DraftId.Value;
         sources = opened.Sources.ToDictionary(source => source.WindowId);
-        this.redactTitles = redactTitles; this.forceFallback = forceFallback;
+        this.redactTitles = redactTitles; this.forceFallback = forceFallback; this.topology = topology;
         InitializeComponent();
         store.Changed += OnSnapshotChanged;
         previewTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(120), DispatcherPriority.Background,
@@ -91,14 +92,18 @@ public partial class OverviewWindow : Window
         if (applying || CurrentDraft is null || !OverviewGeometry.TryEdit(initial, dx, dy, edges, snap, out var target)) return false;
         var result = controller.Dispatch(new EditOverviewBounds(draftId, id, target!));
         if (!result.Applied) OverviewStatusText.Text = result.RejectionReason ?? "Изменение недоступно.";
-        else RenderCards();
+        else
+        {
+            OverviewStatusText.Text = HasDraftChanges ? "Черновик изменён · изменения появятся после применения." : "Черновик · изменений нет";
+            RenderCards();
+        }
         return result.Applied;
     }
 
     internal void FitView()
     {
         if (!initialized || CurrentDraft is not { } draft || !TryViewport(out var viewport)) return;
-        if (OverviewGeometry.TryFit(draft.Layout.Windows, draft.Source.Camera, viewport!, out var fit)) view = fit!;
+        if (OverviewEditorGeometry.TryFit(OverviewEditorGeometry.Scene(draft.Layout.Windows, draft.Source.Camera, topology), viewport!, draft.Source.Camera, out var fit)) view = fit!;
         RenderCards();
     }
 
@@ -123,6 +128,7 @@ public partial class OverviewWindow : Window
         WorkspaceText.Text = draft.Layout.Workspace.Name;
         ZoomText.Text = $"{view.Zoom * 100:0.#}%";
         RenderWorldGrid();
+        RenderMonitorFrames(draft);
         var chosen = draft.Layout.Windows.SingleOrDefault(window => window.Id == selectedId);
         SelectionText.Text = chosen is null ? $"Окон: {draft.Layout.Windows.Count} · Выберите карточку"
             : $"Окон: {draft.Layout.Windows.Count} · Выбрано: {chosen.Id.ToString()[..8]} · {chosen.Bounds.Size.Width:0.#} × {chosen.Bounds.Size.Height:0.#}";
@@ -151,7 +157,7 @@ public partial class OverviewWindow : Window
             card.Editable = placement.PinState is null && placement.State == SavedWindowState.Normal
                 && sources.TryGetValue(placement.Id, out var source) && source.Outcome == MotionOutcome.Applied;
             var selected = selectedId == placement.Id;
-            card.Frame.BorderBrush = Brush(selected ? "#285AC3" : "#9EAFCA");
+            card.Frame.BorderBrush = Brush(selected ? "#A6ADFF" : "#39415B");
             card.Frame.BorderThickness = new Thickness(selected ? 2 : 1);
             Panel.SetZIndex(card.Frame, selected ? 2 : 1);
             card.Header.Text = $"{(placement.PinState is not null ? "● Закреплено · " : "")}{card.Label}";
@@ -162,7 +168,8 @@ public partial class OverviewWindow : Window
             foreach (var handle in card.Handles) handle.Visibility = selected && card.Editable && !applying ? Visibility.Visible : Visibility.Collapsed;
             PositionHandles(card, width, height);
         }
-        ApplyOverviewButton.IsEnabled = !applying && draft.Layout.Windows.Count > 0;
+        ApplyOverviewButton.IsEnabled = !applying && HasDraftChanges;
+        RenderEditor(draft);
         UpdateLayout();
         UpdatePreviews();
     }
@@ -170,14 +177,14 @@ public partial class OverviewWindow : Window
     private CardView CreateCard(WindowPlacement placement)
     {
         var label = redactTitles ? $"Тестовое окно {cards.Count + 1}" : Path.GetFileNameWithoutExtension(placement.MatchRule.ExecutablePath) ?? $"Окно {placement.Id.ToString()[..8]}";
-        var frame = new Border { Background = Brush("#FFFFFF"), CornerRadius = new CornerRadius(4), ClipToBounds = false };
+        var frame = new Border { Background = Brush("#1B1F2D"), CornerRadius = new CornerRadius(4), ClipToBounds = false };
         var panel = new Grid();
         var content = new Grid { ClipToBounds = true };
         content.RowDefinitions.Add(new() { Height = new GridLength(27) });
         content.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         var header = new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 4, 7, 3), TextTrimming = TextTrimming.CharacterEllipsis };
-        var body = new Border { Background = Brush("#F5F8FD"), ClipToBounds = true, Margin = new Thickness(3, 0, 3, 3) };
-        var fallback = new TextBlock { FontSize = 11, Foreground = Brush("#60718A"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
+        var body = new Border { Background = Brush("#11131B"), ClipToBounds = true, Margin = new Thickness(3, 0, 3, 3) };
+        var fallback = new TextBlock { FontSize = 11, Foreground = Brush("#ACB4CD"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(8) };
         body.Child = fallback; Grid.SetRow(body, 1); content.Children.Add(header); content.Children.Add(body); panel.Children.Add(content);
         var handles = new Canvas { IsHitTestVisible = true, ClipToBounds = false };
@@ -185,7 +192,7 @@ public partial class OverviewWindow : Window
         var card = new CardView(placement.Id, label, frame, header, body, fallback);
         foreach (var edges in ResizeDirections)
         {
-            var thumb = new Thumb { Width = 10, Height = 10, Background = Brushes.White, BorderBrush = Brush("#285AC3"), BorderThickness = new Thickness(1),
+            var thumb = new Thumb { Width = 10, Height = 10, Background = Brush("#A6ADFF"), BorderBrush = Brush("#A6ADFF"), BorderThickness = new Thickness(1),
                 Cursor = ResizeCursor(edges), Visibility = Visibility.Collapsed, Tag = edges };
             thumb.DragStarted += (_, _) => BeginCardInteraction(card, edges);
             thumb.DragDelta += (_, _) => UpdateInteraction(Mouse.GetPosition(OverviewCanvas));
@@ -222,11 +229,11 @@ public partial class OverviewWindow : Window
         var stepX = worldStep * view.Zoom / dpi.DpiScaleX;
         var stepY = worldStep * view.Zoom / dpi.DpiScaleY;
         if (!double.IsFinite(stepX) || !double.IsFinite(stepY) || stepX <= 0 || stepY <= 0)
-        { OverviewCanvas.Background = Brush("#E7EEF9"); return; }
+        { OverviewCanvas.Background = Brush("#11131B"); return; }
         var x = -(view.Position.X % worldStep) * view.Zoom / dpi.DpiScaleX;
         var y = -(view.Position.Y % worldStep) * view.Zoom / dpi.DpiScaleY;
         if (!double.IsFinite(x) || !double.IsFinite(y)) return;
-        OverviewCanvas.Background = new DrawingBrush(new GeometryDrawing(Brush("#E7EEF9"), new Pen(Brush("#D8E2F2"), 0.6),
+        OverviewCanvas.Background = new DrawingBrush(new GeometryDrawing(Brush("#11131B"), new Pen(Brush("#252B3C"), 0.6),
             new RectangleGeometry(new Rect(0, 0, stepX, stepY))))
         {
             TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(x, y, stepX, stepY),

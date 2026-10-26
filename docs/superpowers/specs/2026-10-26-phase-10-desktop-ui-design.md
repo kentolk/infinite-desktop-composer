@@ -22,7 +22,7 @@ HUD — краткий индикатор без фокуса, hitbox, Alt+Tab �
 
 ## Настройки и границы
 
-WorkspaceUserSettings получает trailing optional DesktopPreferences. JSON Version2 читает старый плоский v1, SQL-таблицы не меняются; повреждение/будущая версия не пересоздают данные. DesktopPreferences: Hud, Inertia, ExcludedProcessNames/ClassNames, StartWithWindows=false, StartInputOnLaunch=false. HudPreferences: Enabled/MonitorId/VisibleFor/FadeDuration. InertiaSettings: Enabled/RetentionPerFrame=.92/StopSpeed=.02; значения по умолчанию сохраняют старую математику. Изменение инерции атомарно отменяет старый жест.
+WorkspaceUserSettings получает trailing optional DesktopPreferences. JSON Version2 читает старый плоский v1. SQL-таблицы и их данные не меняются, но после проверки таблиц user_version транзакционно повышается с1 до2: это запрещает старым сборкам молча перезаписать новые настройки в форматеv1. Имя workspaces-v1.db остаётся прежним. Повреждение/будущая версия не пересоздают данные. DesktopPreferences: Hud, Inertia, ExcludedProcessNames/ClassNames, StartWithWindows=false, StartInputOnLaunch=false. HudPreferences: Enabled/MonitorId/VisibleFor/FadeDuration. InertiaSettings: Enabled/RetentionPerFrame=.92/StopSpeed=.02; значения по умолчанию сохраняют старую математику. Изменение инерции атомарно отменяет старый жест.
 
 Alt+СКМ остаётся прежним. Настраивается существующая аварийная комбинация с проверкой конфликта. Исключения касаются нового допуска, не отзывают текущие Recovery-обязательства. Runtime-инвентаризация остаётся полной, чтобы исключённое существующее окно не стало причиной повторного запуска.
 

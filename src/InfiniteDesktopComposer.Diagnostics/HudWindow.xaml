@@ -1,0 +1,17 @@
+<Window x:Class="InfiniteDesktopComposer.Diagnostics.HudWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Infinite Desktop Composer · Status" Width="300" Height="40"
+        WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
+        ShowActivated="False" ShowInTaskbar="False" Topmost="True" Focusable="False"
+        IsHitTestVisible="False" Opacity="0" WindowStartupLocation="Manual"
+        FontFamily="Segoe UI" FontSize="12" UseLayoutRounding="True">
+  <Border Background="#1B1F2D" BorderBrush="#A6ADFF" BorderThickness="1" CornerRadius="8" Padding="8,4">
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Ellipse Width="5" Height="5" Fill="#A6ADFF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <TextBlock x:Name="StatusText" Grid.Column="1" Foreground="#E8EBF7" VerticalAlignment="Center"
+                 TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+    </Grid>
+  </Border>
+</Window>

@@ -28,8 +28,13 @@ public partial class MainWindow
 
     private OverviewWindow ShowOverview(OverviewOpenResult opened, bool forceFallback = false)
     {
-        var editor = new OverviewWindow(_controller, _store, _management!, opened, _options.SmokeTest, forceFallback) { Owner = this };
+        var editor = new OverviewWindow(_controller, _store, _management!, opened, _options.SmokeTest, forceFallback, ReadDesktopTopology());
+        if (IsVisible) editor.Owner = this;
         _overviewWindow = editor;
+        editor.ManageWindowsRequested += (_, _) => { _ = RunDesktopActionAsync(PickDesktopWindowsAsync); };
+        editor.SettingsRequested += (_, _) => OpenDesktopSettings();
+        editor.PinChangeRequested += (_, request) => { _ = RunDesktopActionAsync(() => ChangeDesktopPinAsync(request)); };
+        editor.NavigateWindowRequested += (_, id) => { _ = RunDesktopActionAsync(() => NavigateDesktopWindowAsync(id)); };
         editor.AppliedResults += (_, results) =>
         {
             if (_closed || _management is null) return;
