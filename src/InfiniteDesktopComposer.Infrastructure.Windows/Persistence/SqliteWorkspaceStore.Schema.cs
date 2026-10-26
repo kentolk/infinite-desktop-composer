@@ -2,23 +2,31 @@ namespace InfiniteDesktopComposer.Infrastructure.Windows.Persistence;
 
 public sealed partial class SqliteWorkspaceStore
 {
+    private const int CurrentSchemaVersion = 2;
     private static readonly string[] Tables = ["Workspaces", "WindowPlacements", "WindowMatchRules", "LaunchProfiles", "MonitorPins", "ManualLayouts", "UserSettings", "RecoveryJournal", "MigrationMarkers"];
     private void InitializeSchema()
     {
         long version;
         using (var command = Command("PRAGMA user_version;")) version = (long)command.ExecuteScalar()!;
-        if (version is not (0 or 1)) throw new InvalidDataException("Unsupported workspace database schema; database was not replaced.");
+        if (version is not (0 or 1 or CurrentSchemaVersion)) throw new InvalidDataException("Unsupported workspace database schema; database was not replaced.");
         if (version == 0)
         {
             using (var count = Command("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';"))
                 if ((long)count.ExecuteScalar()! != 0) throw new InvalidDataException("Unknown nonempty database schema; database was not replaced.");
             using var transaction = connection.BeginTransaction();
-            using var command = Command(Schema, transaction); command.ExecuteNonQuery(); transaction.Commit();
+            using var command = Command(Schema + $"PRAGMA user_version={CurrentSchemaVersion};", transaction); command.ExecuteNonQuery(); transaction.Commit();
         }
         var tables = new HashSet<string>(StringComparer.Ordinal);
         using (var command = Command("SELECT name FROM sqlite_master WHERE type='table';"))
         using (var reader = command.ExecuteReader()) while (reader.Read()) tables.Add(reader.GetString(0));
         if (Tables.Any(table => !tables.Contains(table))) throw new InvalidDataException("Workspace schema is incomplete.");
+        if (version == 1)
+        {
+            // Tables and payloads stay unchanged. The header fences older writers that would discard v2 preferences.
+            using var transaction = connection.BeginTransaction();
+            using var command = Command($"PRAGMA user_version={CurrentSchemaVersion};", transaction);
+            command.ExecuteNonQuery(); transaction.Commit();
+        }
     }
     private const string Schema = """
         CREATE TABLE Workspaces(Id TEXT PRIMARY KEY NOT NULL,Name TEXT NOT NULL,CameraX REAL NOT NULL,CameraY REAL NOT NULL,Zoom REAL NOT NULL,UpdatedUtc TEXT NOT NULL);
@@ -34,6 +42,5 @@ public sealed partial class SqliteWorkspaceStore
         CREATE TABLE UserSettings(Key TEXT PRIMARY KEY NOT NULL,Value TEXT NOT NULL);
         CREATE TABLE RecoveryJournal(Id INTEGER PRIMARY KEY CHECK(Id=1),Payload TEXT NOT NULL);
         CREATE TABLE MigrationMarkers(SourcePath TEXT PRIMARY KEY NOT NULL,SourceHash TEXT NOT NULL,ImportedUtc TEXT NOT NULL);
-        PRAGMA user_version=1;
         """;
 }

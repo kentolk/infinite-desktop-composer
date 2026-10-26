@@ -245,6 +245,7 @@ public sealed class SqliteWorkspaceStoreTests
     }
 
     [Theory]
+    [InlineData(3)]
     [InlineData(99)]
     [InlineData(0)]
     public void FutureOrUnknownNonemptySchemaIsNotReplaced(int version)
@@ -256,6 +257,90 @@ public sealed class SqliteWorkspaceStoreTests
         Assert.Throws<InvalidDataException>(() => new SqliteWorkspaceStore(temp.Database));
         using var verify = OpenRaw(temp.Database); using var read = verify.CreateCommand();
         read.CommandText = "PRAGMA user_version"; Assert.Equal((long)version, read.ExecuteScalar());
+    }
+
+    [Fact]
+    public async Task VersionOneMigrationFencesOlderWritersAndPreservesEveryTableValue()
+    {
+        using var temp = new Temp(); var definition = Definition(); var recovery = Recovery();
+        var layout = new SavedLayout(Guid.NewGuid(), "Migration snapshot", definition, DateTimeOffset.Parse("2026-10-26T12:00:00Z"));
+        const string legacySettings = "{\"Modifiers\":3,\"VirtualKey\":112,\"MaxAttempts\":2,\"RetryDelayTicks\":12500000,\"WindowWaitTicks\":97500000,\"AutoRestoreLastActive\":false}";
+        await using (var original = new SqliteWorkspaceStore(temp.Database))
+        {
+            await original.SaveDefinitionAsync(definition, true, Token);
+            await original.SaveLayoutAsync(layout, Token);
+            await original.RecoveryJournal.WriteAsync(recovery, Token);
+        }
+        using (var raw = OpenRaw(temp.Database))
+        using (var seed = raw.CreateCommand())
+        {
+            seed.CommandText = "INSERT INTO UserSettings(Key,Value) VALUES('preferences',$payload); PRAGMA user_version=1;";
+            seed.Parameters.AddWithValue("$payload", legacySettings); seed.ExecuteNonQuery();
+        }
+        var before = TableSnapshot(temp.Database);
+        await using (var upgraded = new SqliteWorkspaceStore(temp.Database))
+        {
+            Assert.Equal(Json(definition), Json(await upgraded.LoadDefinitionAsync(definition.Session.Workspace, Token)));
+            Assert.Equal(Json(layout), Json((await upgraded.GetLayoutAsync(layout.Id, Token))!));
+            Assert.Equal(Json(recovery), Json((await upgraded.RecoveryJournal.ReadAsync(Token)).Document!));
+            var settings = await upgraded.GetSettingsAsync(Token);
+            Assert.Equal(112u, settings.Hotkey.VirtualKey); Assert.False(settings.AutoRestoreLastActive);
+            Assert.False(settings.Desktop.StartWithWindows); Assert.False(settings.Desktop.StartInputOnLaunch);
+        }
+        Assert.Equal(2L, DatabaseVersion(temp.Database));
+        Assert.Equal(before, TableSnapshot(temp.Database));
+        await using (var reopened = new SqliteWorkspaceStore(temp.Database))
+            Assert.Equal(definition.Session.Workspace.Id, (await reopened.GetLastActiveAsync(Token))!.Workspace.Id);
+        Assert.Equal(2L, DatabaseVersion(temp.Database));
+        Assert.Equal(before, TableSnapshot(temp.Database));
+        // Phase 9's InitializeSchema accepts only 0 or 1, so this header rejects its writer before any settings read/save.
+        Assert.False(DatabaseVersion(temp.Database) is 0 or 1);
+    }
+
+    [Fact]
+    public void IncompleteVersionOneSchemaIsRejectedWithoutUpgradingItsHeader()
+    {
+        using var temp = new Temp();
+        using (var raw = OpenRaw(temp.Database))
+        using (var seed = raw.CreateCommand())
+        {
+            seed.CommandText = "CREATE TABLE Workspaces(Id TEXT); INSERT INTO Workspaces VALUES('preserve'); PRAGMA user_version=1;";
+            seed.ExecuteNonQuery();
+        }
+        var before = TableSnapshot(temp.Database);
+        Assert.Throws<InvalidDataException>(() => new SqliteWorkspaceStore(temp.Database));
+        Assert.Equal(1L, DatabaseVersion(temp.Database));
+        Assert.Equal(before, TableSnapshot(temp.Database));
+        // Constructor failure released the file lease rather than leaving an unusable locked store.
+        using var lease = new FileStream(temp.Database + ".lease", FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    private static long DatabaseVersion(string path)
+    {
+        using var raw = OpenRaw(path); using var command = raw.CreateCommand();
+        command.CommandText = "PRAGMA user_version"; return (long)command.ExecuteScalar()!;
+    }
+
+    private static string TableSnapshot(string path)
+    {
+        using var raw = OpenRaw(path);
+        var schemas = new List<(string Name, string Sql)>();
+        using (var command = raw.CreateCommand())
+        {
+            command.CommandText = "SELECT name,sql FROM sqlite_master WHERE type='table' ORDER BY name";
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) schemas.Add((reader.GetString(0), reader.GetString(1)));
+        }
+        var tables = new List<object>();
+        foreach (var schema in schemas)
+        {
+            var rows = new List<object?[]>(); using var command = raw.CreateCommand();
+            command.CommandText = "SELECT * FROM \"" + schema.Name.Replace("\"", "\"\"") + "\" ORDER BY rowid";
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) rows.Add(Enumerable.Range(0, reader.FieldCount).Select(index => reader.IsDBNull(index) ? null : reader.GetValue(index)).ToArray());
+            tables.Add(new { schema.Name, schema.Sql, Rows = rows });
+        }
+        return Json(tables);
     }
 
     [Fact]

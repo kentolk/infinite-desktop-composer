@@ -60,7 +60,7 @@ public sealed class DesktopSettingsPersistenceTests
             using var verify = new SqliteConnection($"Data Source={path};Pooling=False"); verify.Open();
             using var read = verify.CreateCommand(); read.CommandText = "SELECT Value FROM UserSettings WHERE Key='preferences'";
             Assert.Equal("{\"Version\":99}", read.ExecuteScalar());
-            read.CommandText = "PRAGMA user_version"; Assert.Equal(1L, read.ExecuteScalar());
+            read.CommandText = "PRAGMA user_version"; Assert.Equal(2L, read.ExecuteScalar());
         }
         finally { Directory.Delete(directory, true); }
     }
