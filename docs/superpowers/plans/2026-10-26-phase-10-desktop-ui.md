@@ -43,10 +43,10 @@ Interfaces: HudPreferences(bool enabled=true,string? monitorId=null,TimeSpan? vi
 
 Files: App.xaml/new DarkTheme.xaml; OverviewWindow.xaml/.cs/new .Editor.cs and thumbnail color resources; WorkspacePanel.xaml/.cs plus compatible WorkspaceWindow wrapper. No MainWindow files.
 
-Interfaces: append DesktopTopology? topology=null to OverviewWindow ctor; events ManageWindowsRequested/SettingsRequested. Add enabled only clean draft. WorkspacePanel forwards existing8smoke helpers and explicit disposal; Unloaded is not final disposal. Wrapper preserves existing static ParseArguments and all internal smoke methods.
+Interfaces: append DesktopTopology? topology=null to OverviewWindow ctor; events ManageWindowsRequested/SettingsRequested and PinChangeRequested with WindowPinRequest(Guid WindowId,bool Pinned). Add and pin changes enabled only clean draft; root cancels editor, executes existing Normal engine command, reopens. WorkspacePanel forwards existing8smoke helpers and explicit disposal; Unloaded is not final disposal. Wrapper preserves existing static ParseArguments and all internal smoke methods; all settings copies retain Desktop.
 
 - [ ] Pin meaningful bounds-edit/read-only/view-only/empty-monitor regressions before behavior change, preserve existing overview/session smoke.
-- [ ] Implement compact dark resources and remove light overrides; sidebar search/select, finite numeric bounds64x48 min, monitors transformed through source camera, minimap outside DWM overlay.
+- [ ] Implement compact dark resources and remove light overrides; sidebar search/select, finite numeric bounds64x48 min, explicit clean-draft pin/unpin, monitors transformed through source camera, interactive minimap outside DWM overlay (click/drag navigates local view only).
 - [ ] Extract workspace content properly with async lifetime/profile arguments intact; wrap dense toolbar for Settings host.
 - [ ] Build, coordinate old smoke/visual evidence with root, report invariants; root commits/pushes.
 
@@ -66,8 +66,8 @@ Interfaces: HudWindow(Func<DesktopTopology> topology), Configure(HudPreferences)
 Files: MainWindow.Desktop.cs/Settings.cs/Picker.cs as needed; SettingsWindow.xaml/.cs; WindowPickerWindow.xaml/.cs; App/HostOptions, MainWindow lifecycle/control/session, Diagnostics csproj. Diagnostic host remains on-demand.
 
 - [ ] RED tray-only startup/close-to-tray versus Exit, desktop CLI/isolation evidence.
-- [ ] NotifyIcon single-instance windows/actions/failure status/Recovery when storage blocked; Exit closes editors, stops input, flushes sessions, recovers engine, disposes storage/HUD/tray once.
-- [ ] Settings input/hotkey/inertia/HUD monitor+fade preview/exclusions/workspaces/autostart/diagnostics. Preserve Desktop in legacy settings reconstructions. Show registry/hotkey apply failure distinctly.
+- [ ] Create NotifyIcon before fallible persistence initialization; single-instance windows/actions/failure status/Recovery when storage blocked. Exit closes editors, stops input, flushes sessions, recovers engine, disposes storage/HUD/tray once; hidden lifetime host stays accessible after all visible windows close.
+- [ ] Settings input/hotkey/inertia/HUD monitor+fade preview/exclusions/workspaces/autostart/diagnostics. Preserve disconnected saved monitor choice as labelled selectable entry and retain Desktop in legacy settings reconstructions. Show registry/hotkey apply failure distinctly.
 - [ ] Picker eligible-window scan/stable selection/clear refusal; clean editor→Normal→ManageNew→reopen. Never alter draft native windows prematurely.
 - [ ] Apply controller/capture/catalog prefs without filtering runtime inventory; input starts only explicit choice, startup keeps old Recovery gate.
 - [ ] Wire sparse meaningful HUD statuses and cached placement topology, no per-frame DPI probes.
