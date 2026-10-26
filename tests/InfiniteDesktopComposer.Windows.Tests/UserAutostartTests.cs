@@ -1,3 +1,4 @@
+using InfiniteDesktopComposer.Diagnostics;
 using InfiniteDesktopComposer.Infrastructure.Windows.Desktop;
 using Microsoft.Win32;
 
@@ -10,7 +11,7 @@ public sealed class UserAutostartTests
     {
         using var temp = new RegistryFixture();
         var service = new WindowsUserAutostartService(@"C:\App Folder\Composer.exe", Registry.CurrentUser, temp.Path);
-        Assert.False(service.IsEnabled); service.SetEnabled(false);
+        Assert.False(service.IsEnabled); Assert.False(service.HasRegistration); service.SetEnabled(false);
         using var absent = Registry.CurrentUser.OpenSubKey(temp.Path); Assert.Null(absent);
     }
 
@@ -40,6 +41,26 @@ public sealed class UserAutostartTests
         var service = new WindowsUserAutostartService(@"C:\Apps\Composer.exe", readOnly, "Run");
         Assert.Throws<UnauthorizedAccessException>(() => service.SetEnabled(true));
         Assert.False(service.IsEnabled);
+    }
+
+    [Fact]
+    public void ExplicitDisableAfterPortableMoveRemovesOnlyOwnedPreviousRegistration()
+    {
+        using var temp = new RegistryFixture();
+        var previous = new WindowsUserAutostartService(@"C:\Old Folder\Composer.exe", Registry.CurrentUser, temp.Path);
+        previous.SetEnabled(true);
+        using (var key = Registry.CurrentUser.OpenSubKey(temp.Path, true)!)
+            key.SetValue("AnotherApp", "preserve");
+        var current = new WindowsUserAutostartService(@"C:\New Folder\Composer.exe", Registry.CurrentUser, temp.Path);
+        Assert.False(current.IsEnabled);
+        Assert.True(current.HasRegistration);
+
+        DesktopSettingsCommit.ApplyAutostart(current, false);
+
+        using var verify = Registry.CurrentUser.OpenSubKey(temp.Path)!;
+        Assert.Null(verify.GetValue("InfiniteDesktopComposer"));
+        Assert.False(current.HasRegistration);
+        Assert.Equal("preserve", verify.GetValue("AnotherApp"));
     }
 
     [Theory]

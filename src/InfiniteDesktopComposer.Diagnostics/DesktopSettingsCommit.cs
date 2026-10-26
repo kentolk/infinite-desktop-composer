@@ -22,6 +22,6 @@ internal static class DesktopSettingsCommit
 
     internal static void ApplyAutostart(IAutostartService autostart, bool requested)
     {
-        if (autostart.IsEnabled != requested) autostart.SetEnabled(requested);
+        if (requested ? !autostart.IsEnabled : autostart.HasRegistration) autostart.SetEnabled(requested);
     }
 }

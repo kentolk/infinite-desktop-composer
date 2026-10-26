@@ -35,6 +35,15 @@ public sealed class WindowsUserAutostartService : IAutostartService
         }
     }
 
+    public bool HasRegistration
+    {
+        get
+        {
+            using var key = root.OpenSubKey(subkey, writable: false);
+            return key?.GetValueNames().Contains(ValueName, StringComparer.OrdinalIgnoreCase) == true;
+        }
+    }
+
     public void SetEnabled(bool enabled)
     {
         if (enabled)

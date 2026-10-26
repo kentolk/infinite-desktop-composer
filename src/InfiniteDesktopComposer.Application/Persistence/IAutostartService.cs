@@ -4,5 +4,7 @@ namespace InfiniteDesktopComposer.Application.Persistence;
 public interface IAutostartService
 {
     bool IsEnabled { get; }
+    /// <summary>The application's owned registration exists, including one targeting a previous executable location.</summary>
+    bool HasRegistration { get; }
     void SetEnabled(bool enabled);
 }

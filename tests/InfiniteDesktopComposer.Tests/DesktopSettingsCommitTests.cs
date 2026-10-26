@@ -51,6 +51,7 @@ public sealed class DesktopSettingsCommitTests
         public bool Enabled, Fail;
         public int Writes;
         public bool IsEnabled => Enabled;
+        public bool HasRegistration => Enabled;
         public void SetEnabled(bool enabled)
         { Writes++; if (Fail) throw new IOException("registry temporarily unavailable"); Enabled = enabled; }
     }
