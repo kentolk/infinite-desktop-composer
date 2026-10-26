@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 using InfiniteDesktopComposer.Application.Control;
 using InfiniteDesktopComposer.Application.Input;
 using InfiniteDesktopComposer.Domain;
@@ -11,6 +13,68 @@ namespace InfiniteDesktopComposer.Windows.Tests;
 [Collection("Global input")]
 public sealed class GlobalInputProbeTests(ITestOutputHelper output)
 {
+    [Fact]
+    public void ActivationHandoffWithoutOptInDoesNotInspectOrPublishWindow()
+    {
+        var request = new OwnedInputActivationRequest(123, DateTime.UtcNow, "0x456", "class", "title", Guid.NewGuid());
+        Assert.False(OwnedInputActivationHandoff.TryWait(null, request,
+            () => throw new InvalidOperationException("Must not inspect without opt-in."),
+            () => throw new InvalidOperationException("Must not inspect without opt-in."), CancellationToken.None));
+    }
+
+    [Fact]
+    public void ActivationHandoffPublishesExactIdentityAndCleansOnlyItsRequest()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"IDC.InputActivation.{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var unrelated = Path.Combine(directory, "unrelated.ready.json");
+        File.WriteAllText(unrelated, "keep");
+        try
+        {
+            var request = new OwnedInputActivationRequest(123, DateTime.UtcNow, "0x456", "unique-class", "unique-title", Guid.NewGuid());
+            Assert.True(OwnedInputActivationHandoff.TryWait(directory, request, () => true, () =>
+            {
+                var path = Path.Combine(directory, $"owned-input-{request.Token:N}.ready.json");
+                using var json = JsonDocument.Parse(File.ReadAllText(path));
+                var identity = json.RootElement;
+                Assert.Equal(request.ProcessId, identity.GetProperty("ProcessId").GetInt32());
+                Assert.Equal(request.ProcessStartTimeUtc, identity.GetProperty("ProcessStartTimeUtc").GetDateTime());
+                Assert.Equal(request.WindowHandle, identity.GetProperty("WindowHandle").GetString());
+                Assert.Equal(request.WindowClass, identity.GetProperty("WindowClass").GetString());
+                Assert.Equal(request.WindowTitle, identity.GetProperty("WindowTitle").GetString());
+                Assert.Equal(request.Token, identity.GetProperty("Token").GetGuid());
+                Assert.InRange(identity.GetProperty("ExpiresAtUtc").GetDateTime(), DateTime.UtcNow, DateTime.UtcNow.AddSeconds(61));
+                return true;
+            }, CancellationToken.None));
+            Assert.Equal([unrelated], Directory.GetFiles(directory));
+        }
+        finally
+        {
+            File.Delete(unrelated);
+            Directory.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public void ActivationHandoffTimesOutAndRejectsChangedOwnershipWithoutAcceptingForeground()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"IDC.InputActivation.{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var request = new OwnedInputActivationRequest(123, DateTime.UtcNow, "0x456", "class", "title", Guid.NewGuid());
+            Assert.False(OwnedInputActivationHandoff.TryWait(directory, request, () => true, () => false,
+                CancellationToken.None, TimeSpan.Zero));
+            Assert.Empty(Directory.GetFiles(directory));
+            var ownershipChecks = 0;
+            Assert.False(OwnedInputActivationHandoff.TryWait(directory, request, () => ++ownershipChecks == 1,
+                () => throw new InvalidOperationException("Changed ownership must reject before foreground acceptance."),
+                CancellationToken.None));
+            Assert.Empty(Directory.GetFiles(directory));
+        }
+        finally { Directory.Delete(directory); }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -211,6 +275,8 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         private readonly Procedure procedure;
         private readonly HookProcedure observeMouse;
         private readonly string className = $"IDC.InputProbe.{Guid.NewGuid():N}";
+        private readonly Guid activationToken = Guid.NewGuid();
+        private readonly string windowTitle;
         private readonly bool forceForegroundRejection;
         private readonly HashSet<ushort> injectedKeysDown = [];
         private bool injectedMiddleDown;
@@ -234,6 +300,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         public ProbeWindow(bool forceForegroundRejection = false)
         {
             this.forceForegroundRejection = forceForegroundRejection;
+            windowTitle = $"IDC owned input probe {activationToken:N}";
             Assert.True(GetCursorPos(out originalCursor));
             foreach (var key in new[] { 0x04, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C })
                 Assert.True((GetAsyncKeyState(key) & 0x8000) == 0, "Live probe requires neutral modifiers/MMB; no physical user key is released.");
@@ -248,7 +315,11 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
                 if (error is not null) throw new InvalidOperationException("Owned input fixture startup failed.", error);
                 if (forceForegroundRejection)
                     throw new InvalidOperationException("Foreground rejection was requested; input probe is unverified.");
-                if (!IsOwnForeground())
+                if (!IsOwnForeground() && !OwnedInputActivationHandoff.TryWait(
+                    Environment.GetEnvironmentVariable("IDC_INPUT_ACTIVATION_DIRECTORY"),
+                    new(Environment.ProcessId, System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime(),
+                        $"0x{window:X}", className, windowTitle, activationToken),
+                    IsOwnWindow, IsOwnForeground, TestContext.Current.CancellationToken))
                 {
                     var foregroundAtReady = GetForegroundWindow();
                     throw new InvalidOperationException($"Windows did not grant foreground to the owned fixture; input probe is unverified. SetForegroundWindow={foregroundRequestSucceeded}; own=0x{window:X}; afterRequest=0x{foregroundAfterRequest:X}; atReady=0x{foregroundAtReady:X}.");
@@ -269,7 +340,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
                 var wc = new WindowClass { Size = (uint)Marshal.SizeOf<WindowClass>(), Procedure = procedure, Instance = module, ClassName = className };
                 atom = RegisterClassExW(ref wc);
                 if (atom == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
-                window = CreateWindowExW(0, className, "IDC bounded owned input probe", 0x00CF0000, 100, 100, 400, 260, 0, 0, module, 0);
+                window = CreateWindowExW(0, className, windowTitle, 0x00CF0000, 100, 100, 400, 260, 0, 0, module, 0);
                 if (window == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
                 ShowWindow(window, forceForegroundRejection ? 4 : 5);
                 if (!forceForegroundRejection) foregroundRequestSucceeded = SetForegroundWindow(window);
@@ -313,8 +384,19 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         }
 
         public void Flush() => SendMessageW(window, FlushMessage, 0, 0);
-        private bool IsOwnForeground() => GetForegroundWindow() == window
-            && GetWindowThreadProcessId(window, out var pid) == threadId && pid == Environment.ProcessId;
+        private bool IsOwnForeground() => GetForegroundWindow() == window && IsOwnWindow();
+        private bool IsOwnWindow()
+        {
+            if (!IsWindow(window) || GetWindowThreadProcessId(window, out var pid) != threadId || pid != Environment.ProcessId)
+                return false;
+            // Leave room for one extra character so a longer prefix match cannot pass as exact.
+            var actualClass = new StringBuilder(className.Length + 2);
+            var actualTitle = new StringBuilder(windowTitle.Length + 2);
+            return GetClassNameW(window, actualClass, actualClass.Capacity) == className.Length
+                && actualClass.ToString() == className
+                && GetWindowTextW(window, actualTitle, actualTitle.Capacity) == windowTitle.Length
+                && actualTitle.ToString() == windowTitle;
+        }
 
         public void InjectBatch(Input[] inputs)
         {
@@ -411,6 +493,8 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetForegroundWindow(nint window);
         [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint pid);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint window, StringBuilder className, int maximum);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint window, StringBuilder title, int maximum);
         [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyWindow(nint window);
         [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindow(nint window);
         [DllImport("user32.dll")] private static extern void PostQuitMessage(int exitCode);
