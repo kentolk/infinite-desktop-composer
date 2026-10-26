@@ -1,0 +1,133 @@
+<Window x:Class="InfiniteDesktopComposer.Diagnostics.WorkspaceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Infinite Desktop Composer · Рабочие пространства" Width="1280" Height="900" MinWidth="1000" MinHeight="720"
+        WindowStartupLocation="CenterOwner" Background="#F3F6FB" FontFamily="Segoe UI" FontSize="13"
+        Loaded="OnWorkspaceLoaded" Closed="OnWorkspaceClosed">
+  <Window.Resources>
+    <Style TargetType="TextBox">
+      <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#17253B"/>
+      <Setter Property="BorderBrush" Value="#A7B8CF"/><Setter Property="Padding" Value="4,3"/>
+      <Setter Property="SelectionBrush" Value="#CBDCF8"/><Setter Property="SelectionTextBrush" Value="#17253B"/>
+    </Style>
+    <Style TargetType="DataGridRow">
+      <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#DCE8FC"/><Setter Property="Foreground" Value="#17253B"/></Trigger></Style.Triggers>
+    </Style>
+    <Style x:Key="WorkspaceCellStyle" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+      <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#DCE8FC"/><Setter Property="Foreground" Value="#17253B"/></Trigger></Style.Triggers>
+    </Style>
+  </Window.Resources>
+  <Grid Margin="22,18">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid Margin="0,0,0,13">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <StackPanel>
+        <TextBlock Text="РАБОЧИЕ ПРОСТРАНСТВА · СОХРАНЕНИЕ И ВОССТАНОВЛЕНИЕ" FontSize="11" FontWeight="Bold" Foreground="#526B92"/>
+        <TextBlock x:Name="ActiveWorkspaceText" Text="Загрузка…" FontSize="24" FontWeight="SemiBold" Margin="0,3,0,3"/>
+        <TextBlock x:Name="RestoreSummaryText" Foreground="#60718A" TextWrapping="Wrap"/>
+      </StackPanel>
+      <Button x:Name="CancelRestoreButton" Grid.Column="1" Content="Отменить восстановление" Click="OnCancelRestoreClick" Padding="14,8" VerticalAlignment="Center" IsEnabled="False"/>
+    </Grid>
+    <Border Grid.Row="1" Background="#E7EEF9" BorderBrush="#CCD9ED" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,13">
+      <StackPanel>
+        <WrapPanel>
+          <TextBlock Text="Пространство:" Width="110" VerticalAlignment="Center"/>
+          <ComboBox x:Name="WorkspacesCombo" Width="285" DisplayMemberPath="Name" SelectionChanged="OnListSelectionChanged" Margin="0,0,7,0"/>
+          <Button x:Name="RestoreWorkspaceButton" Content="Восстановить" Click="OnRestoreWorkspaceClick" Padding="11,5" Margin="0,0,7,0"/>
+          <Button x:Name="SaveCurrentButton" Content="Сохранить текущее" Click="OnSaveCurrentClick" Padding="11,5" Margin="0,0,15,0"/>
+          <TextBox x:Name="NewWorkspaceNameText" Width="205" ToolTip="Название нового пространства" TextChanged="OnToolbarTextChanged" Margin="0,0,7,0"/>
+          <Button x:Name="CreateWorkspaceButton" Content="Создать" Click="OnCreateWorkspaceClick" Padding="11,5"/>
+        </WrapPanel>
+        <WrapPanel Margin="0,8,0,0">
+          <TextBlock Text="Раскладка:" Width="110" VerticalAlignment="Center"/>
+          <ComboBox x:Name="LayoutsCombo" Width="285" DisplayMemberPath="Name" SelectionChanged="OnListSelectionChanged" Margin="0,0,7,0" ToolTip="Раскладки активного пространства"/>
+          <Button x:Name="RestoreLayoutButton" Content="Восстановить" Click="OnRestoreLayoutClick" Padding="11,5" Margin="0,0,15,0"/>
+          <TextBox x:Name="NewLayoutNameText" Width="205" ToolTip="Название снимка текущей раскладки" TextChanged="OnToolbarTextChanged" Margin="0,0,7,0"/>
+          <Button x:Name="SaveLayoutButton" Content="Сохранить снимок" Click="OnSaveLayoutClick" Padding="11,5"/>
+        </WrapPanel>
+        <WrapPanel Margin="0,9,0,0">
+          <CheckBox x:Name="AutoRestoreCheckBox" Content="При запуске восстанавливать последнее активное пространство" Checked="OnAutoRestoreChanged" Unchecked="OnAutoRestoreChanged" VerticalAlignment="Center" Margin="0,0,12,0"/>
+          <Button x:Name="SaveSettingsButton" Content="Сохранить настройку" Click="OnSaveSettingsClick" Padding="11,4"/>
+        </WrapPanel>
+      </StackPanel>
+    </Border>
+    <Grid Grid.Row="2">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="1.05*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="1.15*"/></Grid.ColumnDefinitions>
+      <Border Background="White" BorderBrush="#DCE4F0" BorderThickness="1" CornerRadius="6" Padding="12">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <StackPanel Margin="0,0,0,9">
+            <TextBlock Text="Сохранённые окна" FontSize="17" FontWeight="SemiBold"/>
+            <TextBlock Text="Закрытые и не найденные окна остаются в раскладке." FontSize="12" Foreground="#60718A" TextWrapping="Wrap" Margin="0,4,0,0"/>
+          </StackPanel>
+          <DataGrid x:Name="SavedWindowsGrid" Grid.Row="1" CellStyle="{StaticResource WorkspaceCellStyle}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False"
+                    SelectionMode="Single" SelectionChanged="OnSavedWindowSelectionChanged" HeadersVisibility="Column" RowHeight="38" GridLinesVisibility="Horizontal"
+                    BorderBrush="#DFE7F2" Background="White" HorizontalScrollBarVisibility="Auto">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Окно" Binding="{Binding Label}" Width="1.1*" MinWidth="125"/>
+              <DataGridTextColumn Header="Состояние" Binding="{Binding State}" Width="1*" MinWidth="115"/>
+              <DataGridTextColumn Header="Восстановление" Binding="{Binding Status}" Width="1.2*" MinWidth="145"/>
+            </DataGrid.Columns>
+            <DataGrid.RowStyle><Style TargetType="DataGridRow"><Setter Property="ToolTip" Value="{Binding Detail}"/></Style></DataGrid.RowStyle>
+          </DataGrid>
+          <StackPanel Grid.Row="2" Margin="0,11,0,0">
+            <TextBlock Text="Явное сопоставление с открытым окном" FontWeight="SemiBold"/>
+            <TextBlock Text="Выберите сохранённую запись, затем точное окно. Кандидат не выбирается автоматически." FontSize="12" Foreground="#60718A" TextWrapping="Wrap" Margin="0,4,0,7"/>
+            <ComboBox x:Name="RuntimeCandidatesCombo" DisplayMemberPath="Label" SelectionChanged="OnListSelectionChanged" IsTextSearchEnabled="True" MaxDropDownHeight="260"/>
+            <WrapPanel Margin="0,7,0,0">
+              <Button x:Name="RefreshCandidatesButton" Content="Обновить кандидатов" Click="OnRefreshCandidatesClick" Padding="11,5" Margin="0,0,7,0"/>
+              <Button x:Name="ResolveWindowButton" Content="Сопоставить выбранное" Click="OnResolveWindowClick" Padding="11,5"/>
+            </WrapPanel>
+          </StackPanel>
+        </Grid>
+      </Border>
+      <Border Grid.Column="2" Background="White" BorderBrush="#DCE4F0" BorderThickness="1" CornerRadius="6" Padding="14,12">
+        <Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="ProfilePanel">
+            <TextBlock Text="Параметры выбранного окна" FontSize="17" FontWeight="SemiBold"/>
+            <TextBlock x:Name="SelectedWindowText" Text="Выберите сохранённое окно слева." TextWrapping="Wrap" Foreground="#60718A" Margin="0,5,0,9"/>
+            <TextBlock Text="Шаблон заголовка для сопоставления (regex, необязательно)" TextWrapping="Wrap"/>
+            <TextBox x:Name="TitlePatternText" TextChanged="OnProfileTextChanged" Margin="0,4,0,9"/>
+            <Expander Header="Дополнительные критерии сопоставления" Margin="0,0,0,9">
+              <StackPanel Margin="8,5,0,0">
+                <TextBlock Text="Имя процесса"/>
+                <TextBox x:Name="MatchProcessText" TextChanged="OnProfileTextChanged" Margin="0,4,0,7"/>
+                <TextBlock Text="Путь приложения для поиска окна (необязательно)" TextWrapping="Wrap"/>
+                <TextBox x:Name="MatchExecutableText" TextChanged="OnProfileTextChanged" Margin="0,4,0,7"/>
+                <TextBlock Text="Класс окна (пусто — без ограничения)" TextWrapping="Wrap"/>
+                <TextBox x:Name="WindowClassText" TextChanged="OnProfileTextChanged" Margin="0,4,0,7"/>
+                <TextBlock Text="Дополнительная идентичность (необязательно)" TextWrapping="Wrap"/>
+                <TextBox x:Name="MatchIdentityText" TextChanged="OnProfileTextChanged" Margin="0,4,0,7"/>
+                <TextBlock Text="Приоритет обработки"/>
+                <TextBox x:Name="MatchPriorityText" TextChanged="OnProfileTextChanged" Margin="0,4,0,7"/>
+              </StackPanel>
+            </Expander>
+            <CheckBox x:Name="WindowAutoLaunchCheckBox" Content="Запускать, если окно отсутствует" Checked="OnProfilePermissionChanged" Unchecked="OnProfilePermissionChanged" Margin="0,0,0,12"/>
+            <TextBlock Text="Профиль запуска" FontWeight="SemiBold"/>
+            <TextBlock Text="Полный путь к .exe" Margin="0,7,0,0"/>
+            <TextBox x:Name="ProfileExecutableText" TextChanged="OnProfileTextChanged" Margin="0,4,0,8"/>
+            <TextBlock Text="Рабочая папка (необязательно)"/>
+            <TextBox x:Name="ProfileWorkingDirectoryText" TextChanged="OnProfileTextChanged" Margin="0,4,0,8"/>
+            <TextBlock Text="Аргументы: один точный аргумент в строке"/>
+            <TextBox x:Name="ProfileArgumentsText" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Height="92"
+                     TextChanged="OnArgumentsTextChanged" Margin="0,4,0,5"/>
+            <CheckBox x:Name="SingleEmptyArgumentCheckBox" Content="Один пустой аргумент, если поле аргументов пусто" Checked="OnArgumentsPermissionChanged" Unchecked="OnArgumentsPermissionChanged" FontSize="12" Margin="0,0,0,10"/>
+            <Border Background="#EDF3FE" CornerRadius="4" Padding="10,9">
+              <StackPanel>
+                <CheckBox x:Name="ProfileEnabledCheckBox" Content="Разрешить запуск этого профиля" Checked="OnProfilePermissionChanged" Unchecked="OnProfilePermissionChanged" FontWeight="SemiBold"/>
+                <TextBlock Text="Разрешение включается явно. Без него приложение не запускается автоматически, даже если запуск окна отмечен выше." TextWrapping="Wrap" FontSize="12" Foreground="#566A88" Margin="0,5,0,0"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+        <Button Grid.Row="1" x:Name="SaveWindowButton" Content="Сохранить параметры окна" Click="OnSaveWindowClick" HorizontalAlignment="Left" Padding="13,7" Margin="0,12,0,0"/>
+        </Grid>
+      </Border>
+    </Grid>
+    <StackPanel Grid.Row="3" Margin="0,12,0,0">
+      <TextBlock x:Name="SessionStatusText" Text="Чтение сохранённых пространств…" TextWrapping="Wrap"/>
+      <TextBlock x:Name="LaunchPolicyText" Foreground="#60718A" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+    </StackPanel>
+  </Grid>
+</Window>

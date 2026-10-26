@@ -5,3 +5,8 @@ TestResults/
 artifacts/
 .superpowers/
 *.user
+workspaces-v1.db
+workspaces-v1.db-*
+workspaces-v1.db.lease
+recovery-v1.json
+recovery-v1.json.lease

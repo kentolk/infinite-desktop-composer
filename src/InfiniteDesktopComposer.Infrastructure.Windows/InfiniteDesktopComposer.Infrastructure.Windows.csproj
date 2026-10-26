@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InfiniteDesktopComposer.Application/InfiniteDesktopComposer.Application.csproj" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.32" />
   </ItemGroup>
 </Project>

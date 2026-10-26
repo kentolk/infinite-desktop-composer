@@ -39,6 +39,7 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
         store.Changed += OnChanged;
     }
     public ManagementSnapshot Snapshot => Volatile.Read(ref snapshot);
+    public bool IsRecoveryPending => Volatile.Read(ref recovery) != 0;
     public event EventHandler<ManagementSnapshot>? Changed;
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -85,12 +86,15 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
             if (!CanManage(live)) return [new(Guid.Empty, MotionOutcome.Blocked, "Management is blocked.")];
             var workspace = live.Session.Workspace.Id;
             var results = new List<MotionResult>();
-            var handles = bindings.Values.Select(i => i.HandleValue).ToHashSet();
+            // A failed restoration may have a durable nonce without an active binding.
+            // That HWND remains reserved until its original obligation is resolved.
+            var handles = bindings.Values.Select(i => i.HandleValue)
+                .Concat(document?.PendingEntries.Select(entry => entry.Identity.HandleValue) ?? []).ToHashSet();
             foreach (var selection in selectionCopy)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (selection is null) { results.Add(new(Guid.Empty, MotionOutcome.Ineligible, "Missing selection.")); continue; }
-                if (!handles.Add(selection.HandleValue)) { results.Add(new(bindings.FirstOrDefault(b => b.Value.HandleValue == selection.HandleValue).Key, MotionOutcome.Blocked, "Window already managed or selected.")); continue; }
+                if (!handles.Add(selection.HandleValue)) { results.Add(new(bindings.FirstOrDefault(b => b.Value.HandleValue == selection.HandleValue).Key, MotionOutcome.Blocked, "Window already managed, selected, or awaiting original recovery.")); continue; }
                 CaptureResult capture;
                 try { capture = platform.Capture(selection); }
                 catch (Exception ex) { results.Add(new(Guid.Empty, MotionOutcome.NativeFailure, ex.Message)); continue; }
@@ -418,7 +422,9 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
     private void Publish(ManagementState state, IReadOnlyList<MotionResult> results, string? message = null)
     {
         var value = new ManagementSnapshot(state, bindings.Keys.ToArray(), results, document?.PendingEntries.Count ?? 0, message,
-            suspendedPins.Select(p => new SuspendedMonitorPin(p.Key, p.Value.MonitorId)).ToArray());
+            suspendedPins.Select(p => new SuspendedMonitorPin(p.Key, p.Value.MonitorId)).ToArray(),
+            monitorPins.Select(p => new Persistence.SavedMonitorPin(p.Key, p.Value, false))
+                .Concat(suspendedPins.Select(p => new Persistence.SavedMonitorPin(p.Key, p.Value, true))).ToArray());
         Volatile.Write(ref snapshot, value);
         if (Changed is not { } observers) return;
         foreach (EventHandler<ManagementSnapshot> observer in observers.GetInvocationList())

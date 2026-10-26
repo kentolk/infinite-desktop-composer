@@ -162,7 +162,7 @@ public partial class MainWindow
     }
 
     private Task OverviewIdleAsync() => Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle).Task;
-    private static void SaveOverviewVisual(OverviewWindow editor, string path)
+    private static void SaveOverviewVisual(Window editor, string path)
     {
         editor.UpdateLayout();
         var dpi = VisualTreeHelper.GetDpi(editor);

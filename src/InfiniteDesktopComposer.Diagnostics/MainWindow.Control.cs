@@ -32,7 +32,7 @@ public partial class MainWindow
     {
         _controller = new ComposerController(_store);
         _pump = new ComposerCommandPump(_controller, enableAutomaticInertia: !_options.SmokeTest);
-        _commandSink = new RecoveryCommandSink(_pump, () => _management?.RequestRecovery(), SignalManagedRecovery);
+        _commandSink = new RecoveryCommandSink(_pump, () => { _sessions?.CancelRestore(); _management?.RequestRecovery(); }, SignalManagedRecovery);
         _input = new WindowsGlobalInputSource(_commandSink);
         _renderQueue = new SnapshotRenderQueue(
             action => { _ = Dispatcher.BeginInvoke(DispatcherPriority.DataBind, action); }, RenderSnapshot);
@@ -60,7 +60,8 @@ public partial class MainWindow
     {
         // Never run view code in the controller/native producer call stack.
         _renderQueue.Publish(snapshot);
-        if (snapshot.Mode == ComposerMode.Recovery && _management is not null)
+        if (snapshot.Mode == ComposerMode.Recovery && _controller.Snapshot.Mode == ComposerMode.Recovery && _management is not null
+            && _sessions?.HandlesRecoveryInternally != true && Volatile.Read(ref _recoveryScheduled) == 0 && Volatile.Read(ref _directRecovery) == 0)
             QueueManagedRecovery();
     }
 
@@ -107,6 +108,11 @@ public partial class MainWindow
                 if (!_closed)
                     InputStatusText.Text = result.Started ? $"Ввод включён · {modifiers} + {letter}"
                         : $"Ввод не включён · код ОС: {result.NativeError?.ToString() ?? "—"} · {result.Message ?? "ошибка регистрации"}";
+                if (result.Started && _sessions is not null)
+                {
+                    try { await _sessions.SaveSettingsAsync(new(hotkey, _sessions.Settings.LaunchPolicy, _sessions.Settings.AutoRestoreLastActive), _lifetime.Token); }
+                    catch (Exception exception) { if (!_closed) ManagementResultsText.Text = "Настройка действует, но не сохранена: " + exception.Message; }
+                }
             }
             finally { _inputLifecycle.Release(); }
         }
@@ -181,7 +187,9 @@ public partial class MainWindow
         finally
         {
             _inputLifecycle.Release();
+            await CloseSessionsAsync();
             await CloseManagementAsync();
+            await CloseSessionStorageAsync();
             try { await _pump.DisposeAsync(); }
             catch (Exception)
             {

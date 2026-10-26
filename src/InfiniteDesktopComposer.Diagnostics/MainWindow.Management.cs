@@ -16,23 +16,33 @@ public partial class MainWindow
     private bool _managementBusy;
     private bool _managementCleanupFailed;
     private int _recoveryScheduled;
+    private int _directRecovery;
+    private WindowManagementEngine? _pendingRecoveryTarget;
     private int _recoverySignalScheduled;
     private int _managementRenderScheduled;
     private readonly object _managementRenderGate = new();
     private ManagementSnapshot? _pendingManagementSnapshot;
 
-    private async Task InitializeManagementAsync(string? isolatedPath = null)
+    private async Task InitializeManagementAsync(string? isolatedPath = null, bool useSqlite = false)
     {
-        if (_options.SmokeTest && !_options.MovementSmoke && !_options.OverviewSmoke) return;
+        if (_options.SmokeTest && !_options.MovementSmoke && !_options.OverviewSmoke && !_options.SessionSmoke) return;
         try
         {
             var path = isolatedPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "InfiniteDesktopComposer", "recovery-v1.json");
+            IRecoveryJournal journal;
+            if (!_options.SmokeTest || useSqlite)
+            {
+                _workspaceStorage = await Task.Run(() => new SqliteWorkspaceStore(Path.Combine(Path.GetDirectoryName(path)!, "workspaces-v1.db"), path));
+                journal = _workspaceStorage.RecoveryJournal;
+            }
+            else journal = new AtomicFileRecoveryJournal(path);
             _management = new WindowManagementEngine(_controller, _store,
-                new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId)), new AtomicFileRecoveryJournal(path),
+                new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId)), journal,
                 _options.SmokeTest ? null : new WindowsWindowEventSource());
             _management.Changed += OnManagementChanged;
             await _management.InitializeAsync();
+            if (_workspaceStorage is not null) await InitializeSessionsAsync();
             if (!_closed) RenderManagement(_management.Snapshot);
         }
         catch (Exception exception)
@@ -88,7 +98,7 @@ public partial class MainWindow
     private void SetManagementControls()
     {
         if (ManageSelectedButton is null) return;
-        var available = !_closed && !_managementBusy && !_options.SmokeTest && _management?.Snapshot.State is ManagementState.Ready or ManagementState.Managing;
+        var available = !_closed && !_managementBusy && _sessions?.IsRestoring != true && !_options.SmokeTest && _management?.Snapshot.State is ManagementState.Ready or ManagementState.Managing;
         var active = available && _controller.Snapshot.Mode == ComposerMode.Normal;
         ManageSelectedButton.IsEnabled = active;
         PinSelectedButton.IsEnabled = UnpinSelectedButton.IsEnabled = active && ManagedWindowsList.SelectedItem is ManagedRow;
@@ -97,6 +107,7 @@ public partial class MainWindow
         OverviewButton.IsEnabled = available && _store.Snapshot.Session.Windows.Count > 0
             && _controller.Snapshot.Mode is ComposerMode.Normal or ComposerMode.Inertia;
         RestoreManagedButton.IsEnabled = !_closed && !_managementBusy && !_options.SmokeTest && RecoveryUiPolicy.CanRestore(_management?.Snapshot);
+        WorkspacesButton.IsEnabled = !_closed && !_options.SmokeTest && _sessions is not null;
     }
 
     private async void OnManageSelectedClick(object sender, RoutedEventArgs e)
@@ -107,7 +118,7 @@ public partial class MainWindow
         if (selections.Length == 0) { ManagementStatusText.Text = "Выберите строки подходящих окон (Ctrl для нескольких)."; return; }
         _managementBusy = true; SetManagementControls();
         IReadOnlyList<MotionResult>? results = null;
-        try { results = await _management.ManageAsync(selections); }
+        try { results = _sessions is null ? await _management.ManageAsync(selections) : await _sessions.ManageNewAsync(selections, cancellationToken: _lifetime.Token); }
         catch (Exception exception) { if (!_closed) ManagementStatusText.Text = exception.Message; }
         finally { _managementBusy = false; if (!_closed) { RenderManagement(_management.Snapshot); if (results is not null) ShowManagementResults(results); } }
     }
@@ -143,9 +154,28 @@ public partial class MainWindow
         if (startup && MessageBox.Show(this, $"В журнале {_management.Snapshot.PendingRecoveryCount} окон предыдущего запуска. Восстановить их исходные позиции?",
             "Восстановление после перезапуска", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         _managementBusy = true; SetManagementControls();
-        try { _commandSink.RequestRecovery(); await _management.RestoreAsync(startup); }
+        try
+        {
+            await RestoreManagedAndResumeAsync(startup);
+        }
         catch (Exception exception) { if (!_closed) ManagementStatusText.Text = exception.Message; }
         finally { _managementBusy = false; if (!_closed) RenderManagement(_management.Snapshot); }
+    }
+
+    private async Task RestoreManagedAndResumeAsync(bool startup)
+    {
+        var target = _management ?? throw new InvalidOperationException("Window management is unavailable.");
+        Interlocked.Increment(ref _directRecovery);
+        try
+        {
+            // This UI action owns native recovery; enqueueing it through the hook sink
+            // would schedule a second cleanup after the confirmed operation.
+            _sessions?.CancelRestore(); target.RequestRecovery();
+            _controller.Dispatch(new RequestRecovery());
+            await target.RestoreAsync(startup);
+        }
+        finally { Interlocked.Decrement(ref _directRecovery); }
+        if (startup && _startupSessionPending && ReferenceEquals(_management, target)) await ResumeStartupSessionAsync();
     }
 
     // Native callbacks only latch and post this coalesced signal. Dispatcher/native/journal
@@ -162,12 +192,27 @@ public partial class MainWindow
 
     private void QueueManagedRecovery()
     {
+        if (_closed || _management is not { } target) return;
+        Interlocked.Exchange(ref _pendingRecoveryTarget, target);
+        ScheduleManagedRecovery();
+    }
+
+    private void ScheduleManagedRecovery()
+    {
         if (_closed || Interlocked.Exchange(ref _recoveryScheduled, 1) != 0) return;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(async () =>
         {
-            try { if (!_closed && _management is not null) await _management.RestoreAsync(); }
+            try
+            {
+                while (!_closed && Interlocked.Exchange(ref _pendingRecoveryTarget, null) is { } target)
+                    if (ReferenceEquals(_management, target)) await target.RestoreAsync();
+            }
             catch (Exception exception) { if (!_closed) ManagementStatusText.Text = exception.Message; }
-            finally { Interlocked.Exchange(ref _recoveryScheduled, 0); }
+            finally
+            {
+                Interlocked.Exchange(ref _recoveryScheduled, 0);
+                if (!_closed && Volatile.Read(ref _pendingRecoveryTarget) is not null) ScheduleManagedRecovery();
+            }
         }));
     }
 

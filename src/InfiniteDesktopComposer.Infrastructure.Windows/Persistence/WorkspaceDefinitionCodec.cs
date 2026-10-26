@@ -1,0 +1,74 @@
+using System.Text;
+using System.Text.Json;
+using InfiniteDesktopComposer.Application.Input;
+using InfiniteDesktopComposer.Application.Persistence;
+using InfiniteDesktopComposer.Domain;
+
+namespace InfiniteDesktopComposer.Infrastructure.Windows.Persistence;
+
+internal static class WorkspaceDefinitionCodec
+{
+    private const int MaximumBytes = 16 * 1024 * 1024;
+    public static string Encode(WorkspaceDefinition definition)
+    {
+        if (definition.Session.Windows.Count > 10000) throw new InvalidDataException("Too many saved windows.");
+        var result = JsonSerializer.Serialize(definition); ValidateSize(result); return result;
+    }
+    public static WorkspaceDefinition Decode(string json)
+    {
+        try
+        {
+            ValidateSize(json); using var parsed = JsonDocument.Parse(json); var root = parsed.RootElement;
+            var session = root.GetProperty("Session"); var identity = session.GetProperty("Workspace");
+            var workspace = new WorkspaceIdentity(Id(identity, "Id"), Text(identity, "Name"));
+            var camera = session.GetProperty("Camera"); var position = camera.GetProperty("Position");
+            var windows = new List<WindowPlacement>();
+            foreach (var item in session.GetProperty("Windows").EnumerateArray())
+            {
+                if (windows.Count >= 10000) throw new InvalidDataException("Too many saved windows.");
+                var rule = item.GetProperty("MatchRule"); var bounds = item.GetProperty("Bounds"); var point = bounds.GetProperty("Position"); var size = bounds.GetProperty("Size");
+                var pin = item.GetProperty("PinState"); var profile = item.GetProperty("LaunchProfile");
+                windows.Add(new(Id(item, "Id"), Id(item, "WorkspaceId"),
+                    new(Text(rule, "ProcessName"), Optional(rule, "ExecutablePath"), Optional(rule, "WindowClass"), Optional(rule, "TitlePattern"), rule.GetProperty("Priority").GetInt32(), Optional(rule, "AdditionalIdentity")),
+                    new(new(point.GetProperty("X").GetDouble(), point.GetProperty("Y").GetDouble()), new(size.GetProperty("Width").GetDouble(), size.GetProperty("Height").GetDouble())),
+                    (SavedWindowState)item.GetProperty("State").GetInt32(),
+                    pin.ValueKind == JsonValueKind.Null ? null : new(new(pin.GetProperty("Position").GetProperty("X").GetDouble(), pin.GetProperty("Position").GetProperty("Y").GetDouble()), Optional(pin, "MonitorId")),
+                    item.GetProperty("AutoLaunch").GetBoolean(), profile.ValueKind == JsonValueKind.Null ? null : new(Id(profile, "Id"), Text(profile, "ExecutablePath"),
+                        profile.GetProperty("Arguments").EnumerateArray().Select(argument => argument.GetString() ?? throw new InvalidDataException("Null argument.")), Optional(profile, "WorkingDirectory"), profile.GetProperty("IsEnabled").GetBoolean())));
+            }
+            var pins = new List<SavedMonitorPin>();
+            foreach (var pin in root.GetProperty("MonitorPins").EnumerateArray())
+            {
+                if (pins.Count >= 10000) throw new InvalidDataException("Too many saved monitor pins.");
+                var anchor = pin.GetProperty("Anchor"); var bounds = anchor.GetProperty("RelativeBounds");
+                pins.Add(new(Id(pin, "WindowId"), new(Text(anchor, "MonitorId"), new(bounds.GetProperty("Left").GetInt32(), bounds.GetProperty("Top").GetInt32(), bounds.GetProperty("Right").GetInt32(), bounds.GetProperty("Bottom").GetInt32())), pin.GetProperty("Suspended").GetBoolean()));
+            }
+            return new(new(workspace, new(new(position.GetProperty("X").GetDouble(), position.GetProperty("Y").GetDouble()), camera.GetProperty("Zoom").GetDouble()), windows), pins);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException and not InvalidDataException) { throw new InvalidDataException("Saved layout is invalid.", error); }
+    }
+    public static string EncodeSettings(WorkspaceUserSettings value) => JsonSerializer.Serialize(new
+    {
+        Modifiers = (int)value.Hotkey.Modifiers, value.Hotkey.VirtualKey, value.LaunchPolicy.MaxAttempts,
+        RetryDelayTicks = value.LaunchPolicy.RetryDelay.Ticks, WindowWaitTicks = value.LaunchPolicy.WindowWaitTimeout.Ticks, value.AutoRestoreLastActive
+    });
+    public static WorkspaceUserSettings DecodeSettings(string json)
+    {
+        try
+        {
+            ValidateSize(json); using var parsed = JsonDocument.Parse(json); var root = parsed.RootElement;
+            return new(new((InputModifiers)root.GetProperty("Modifiers").GetInt32(), root.GetProperty("VirtualKey").GetUInt32()),
+                new(root.GetProperty("MaxAttempts").GetInt32(), TimeSpan.FromTicks(root.GetProperty("RetryDelayTicks").GetInt64()), TimeSpan.FromTicks(root.GetProperty("WindowWaitTicks").GetInt64())), root.GetProperty("AutoRestoreLastActive").GetBoolean());
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { throw new InvalidDataException("Saved settings are invalid.", error); }
+    }
+    public static string[] DecodeArguments(string json)
+    {
+        ValidateSize(json); var arguments = JsonSerializer.Deserialize<string[]>(json) ?? throw new InvalidDataException("Missing argument list.");
+        if (arguments.Any(argument => argument is null)) throw new InvalidDataException("Null argument."); return arguments;
+    }
+    private static void ValidateSize(string json) { if (Encoding.UTF8.GetByteCount(json) > MaximumBytes) throw new InvalidDataException("Saved data exceeds size limit."); }
+    private static Guid Id(JsonElement root, string name) => root.GetProperty(name).GetGuid();
+    private static string Text(JsonElement root, string name) => root.GetProperty(name).GetString() ?? throw new InvalidDataException("Missing " + name);
+    private static string? Optional(JsonElement root, string name) => root.GetProperty(name).ValueKind == JsonValueKind.Null ? null : Text(root, name);
+}

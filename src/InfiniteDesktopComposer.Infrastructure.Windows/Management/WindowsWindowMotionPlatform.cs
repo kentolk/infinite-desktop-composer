@@ -11,7 +11,7 @@ using InfiniteDesktopComposer.Domain.Coordinates;
 namespace InfiniteDesktopComposer.Infrastructure.Windows.Management;
 
 /// <summary>Moves only explicitly captured, freshly eligible windows carrying their live lifetime nonce.</summary>
-public sealed class WindowsWindowMotionPlatform(DiagnosticOptions options) : IWindowMotionPlatform, IWindowLifetimeVerifier
+public sealed partial class WindowsWindowMotionPlatform(DiagnosticOptions options) : IWindowMotionPlatform, IWindowLifetimeVerifier
 {
     private readonly DiagnosticOptions options = options ?? throw new ArgumentNullException(nameof(options));
     private readonly WindowsWindowCatalog catalog = new();

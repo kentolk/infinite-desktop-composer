@@ -13,7 +13,7 @@ using InfiniteDesktopComposer.Infrastructure.Windows.Persistence;
 namespace InfiniteDesktopComposer.Windows.Tests;
 
 [Collection("Global input")]
-public sealed class MovementTests
+public sealed class MovementTests(ITestOutputHelper output)
 {
     [Theory]
     [InlineData(false, false)]
@@ -21,13 +21,17 @@ public sealed class MovementTests
     [InlineData(false, true)]
     public async Task OwnedMaximizeRestoreRetainsNewGeometryAndOnlyPendingPan(bool sampledMaximize, bool pinned)
     {
-        await using var fixture = await Server.Start();
+        await using var fixture = await Server.Start(disableTransitions: true);
         var cancellation = TestContext.Current.CancellationToken;
-        var platform = new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId));
+        using var platform = new MovementTracePlatform(new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId)),
+            $"sampled-{sampledMaximize}-pinned-{pinned}");
+        output.WriteLine("Movement trace: " + platform.TracePath);
+        platform.Record("FixtureDwmTransitionSetting", new { fixture.TransitionsDisabled, fixture.TransitionHResults, BeforeFirstShow = true });
         var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Restore regression fixture"), new(new(0, 0), 1), []));
         using var controller = new ComposerController(store);
         var journal = new AtomicFileRecoveryJournal(Path.Combine(fixture.Directory, "restore-regression.json"));
         await using var engine = new WindowManagementEngine(controller, store, platform, journal);
+        platform.Attach(store, engine);
         await engine.InitializeAsync(cancellation);
         Assert.Equal(MotionOutcome.Applied, Assert.Single(await engine.ManageAsync([fixture.Selections[0]], cancellation)).Outcome);
         await engine.DrainAsync(cancellation);
@@ -45,6 +49,7 @@ public sealed class MovementTests
                 await engine.DrainAsync(cancellation);
             }
             // Only this directly launched, identity-verified cross-process fixture is shown.
+            platform.Record("ShowWindowRequest", new { Command = 3 });
             ShowWindow(handle, 3);
             await Server.Until(() => platform.Observe(original.Identity).Window?.State == SavedWindowState.Maximized);
             if (sampledMaximize)
@@ -52,16 +57,20 @@ public sealed class MovementTests
                 PanOwned(controller, 300); await engine.DrainAsync(cancellation);
                 Assert.Equal(SavedWindowState.Maximized, platform.Observe(original.Identity).Window!.State);
             }
+            platform.Record("ShowWindowRequest", new { Command = 9 });
             ShowWindow(handle, 9);
             await Server.Until(() => platform.Observe(original.Identity).Window?.State == SavedWindowState.Normal);
             var restored = new PixelRect(420, 240, 1020, 640);
+            platform.Record("ExternalSetWindowPosRequest", restored);
             Assert.True(SetWindowPos(handle, 0, restored.Left, restored.Top, (int)restored.Width, (int)restored.Height, 0x14));
             await Server.Until(() => platform.Observe(original.Identity).Window?.ScreenBounds == restored);
             // No engine frame runs between maximize and restore in the unsampled case.
+            platform.Record("BeforePostRestorePan", new { Controller = controller.Snapshot, Management = engine.Snapshot });
             PanOwned(controller, 100); await engine.DrainAsync(cancellation);
             var expected = pinned ? restored : Shift(restored, -100, 0);
             var actual = platform.Observe(original.Identity).Window!.ScreenBounds;
-            Assert.True(expected == actual, $"sampled={sampledMaximize}, pinned={pinned}; restored={restored}; expected={expected}; actual={actual}");
+            platform.Record("AfterPostRestorePan", new { expected, actual, Controller = controller.Snapshot, Management = engine.Snapshot });
+            Assert.True(expected == actual, $"sampled={sampledMaximize}, pinned={pinned}; restored={restored}; expected={expected}; actual={actual}; trace={platform.TracePath}");
             PanOwned(controller, 25); await engine.DrainAsync(cancellation);
             Assert.Equal(pinned ? restored : Shift(restored, -125, 0), platform.Observe(original.Identity).Window!.ScreenBounds);
             if (pinned)
@@ -76,6 +85,11 @@ public sealed class MovementTests
             var recovered = new WindowsWindowCatalog().Inspect(handle, new(Environment.ProcessId))!.Facts.Bounds;
             Assert.Equal(original.OriginalScreenBounds, recovered);
             Assert.Empty((await journal.ReadAsync(cancellation)).Document!.PendingEntries);
+        }
+        catch (Exception error)
+        {
+            platform.Record("Failure", new { Error = error.ToString(), Controller = controller.Snapshot, Management = engine.Snapshot });
+            throw;
         }
         finally
         {
@@ -414,6 +428,8 @@ public sealed class MovementTests
         internal required string Directory { get; init; }
         internal required string ReadyFile { get; init; }
         internal required WindowSelection[] Selections { get; init; }
+        internal bool TransitionsDisabled { get; init; }
+        internal int[] TransitionHResults { get; init; } = [];
         internal static string Executable
         {
             get
@@ -429,13 +445,15 @@ public sealed class MovementTests
             foreach (var arg in args) start.ArgumentList.Add(arg);
             return Process.Start(start)!;
         }
-        internal static async Task<Server> Start()
+        internal static async Task<Server> Start(bool disableTransitions = false)
         {
             var token = Guid.NewGuid().ToString("N");
             var directory = Path.Combine(Path.GetTempPath(), "IDC-native-" + token);
             System.IO.Directory.CreateDirectory(directory);
             var readyFile = Path.Combine(directory, "ready.json");
-            var process = Launch("--fixture-server", "--ready-file", readyFile, "--token", token);
+            var arguments = new List<string> { "--fixture-server", "--ready-file", readyFile, "--token", token };
+            if (disableTransitions) arguments.Add("--no-transitions");
+            var process = Launch(arguments.ToArray());
             var start = process.StartTime.ToUniversalTime();
             try
             {
@@ -444,8 +462,14 @@ public sealed class MovementTests
                 Assert.Equal(process.Id, ready.RootElement.GetProperty("ProcessId").GetInt32());
                 Assert.Equal(start.Ticks, ready.RootElement.GetProperty("ProcessStartUtcTicks").GetInt64());
                 Assert.Equal(token, ready.RootElement.GetProperty("Token").GetString());
+                var transitionsDisabled = ready.RootElement.GetProperty("TransitionsDisabled").GetBoolean();
+                Assert.Equal(disableTransitions, transitionsDisabled);
+                var transitionResults = disableTransitions ? ready.RootElement.GetProperty("Windows").EnumerateArray()
+                    .Select(w => w.GetProperty("DwmTransitionHResult").GetInt32()).ToArray() : [];
+                if (disableTransitions) { Assert.NotEmpty(transitionResults); Assert.All(transitionResults, result => Assert.Equal(0, result)); }
                 var selections = ready.RootElement.GetProperty("Windows").EnumerateArray().Select(w => new WindowSelection(w.GetProperty("Handle").GetInt64(), process.Id, Executable, w.GetProperty("ClassName").GetString()!)).ToArray();
-                return new() { Process = process, StartTime = start, Directory = directory, ReadyFile = readyFile, Selections = selections };
+                return new() { Process = process, StartTime = start, Directory = directory, ReadyFile = readyFile, Selections = selections,
+                    TransitionsDisabled = transitionsDisabled, TransitionHResults = transitionResults };
             }
             catch { if (!process.HasExited && process.StartTime.ToUniversalTime() == start) process.Kill(); process.Dispose(); throw; }
         }

@@ -15,11 +15,13 @@ internal static class FixtureServer
 
     internal static int Run(string[] args)
     {
-        if (args.Length != 5 || args[0] != "--fixture-server" || args[1] != "--ready-file" ||
+        if (args.Length is not (5 or 6) || args[0] != "--fixture-server" || args[1] != "--ready-file" ||
             args[3] != "--token" || !Path.IsPathFullyQualified(args[2]) ||
-            !Guid.TryParseExact(args[4], "N", out _)) return 2;
+            !Guid.TryParseExact(args[4], "N", out _) || args.Length == 6 && args[5] != "--no-transitions") return 2;
         var readyFile = args[2];
         var token = args[4];
+        var disableTransitions = args.Length == 6;
+        var transitionResults = new Dictionary<nint, int>();
         var className = "IDC.Phase5.Fixture." + token;
         var instance = Native.GetModuleHandleW(null);
         var registration = new WindowClass { Size = (uint)Marshal.SizeOf<WindowClass>(),
@@ -33,13 +35,21 @@ internal static class FixtureServer
                     0x00CF0000, 120 + i * 160, 140 + i * 100, 520, 320, 0, 0, instance, 0);
                 if (handle == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
                 windows.Add(handle);
+                if (disableTransitions)
+                {
+                    var disabled = 1;
+                    var transitionResult = DwmSetWindowAttribute(handle, 3, ref disabled, sizeof(int)); // DWMWA_TRANSITIONS_FORCEDISABLED
+                    if (transitionResult != 0) throw new InvalidOperationException($"Owned fixture DWM transition setting failed: HRESULT 0x{transitionResult:X8}.");
+                    transitionResults.Add(handle, transitionResult);
+                }
                 Native.ShowWindow(handle, 4);
             }
             using var process = Process.GetCurrentProcess();
-            var payload = new { Token = token, ProcessId = process.Id,
+            var payload = new { Token = token, ProcessId = process.Id, TransitionsDisabled = disableTransitions,
                 ProcessStartUtcTicks = process.StartTime.ToUniversalTime().Ticks,
                 Windows = windows.Select(handle => { var bounds = Native.ReadRect(handle); return new {
                     Handle = handle.ToInt64(), ClassName = className, Title = Native.Title(handle),
+                    DwmTransitionHResult = disableTransitions ? transitionResults[handle] : (int?)null,
                     Bounds = new { bounds.Left, bounds.Top, bounds.Right, bounds.Bottom } }; }).ToArray() };
             Directory.CreateDirectory(Path.GetDirectoryName(readyFile)!);
             var temporary = readyFile + "." + token + ".tmp";
@@ -102,6 +112,7 @@ internal static class FixtureServer
         public uint Private;
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern ushort RegisterClassExW(ref WindowClass value);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, uint attribute, ref int value, uint size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool UnregisterClassW(string name, nint instance);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint DefWindowProcW(nint window, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern void PostQuitMessage(int code);

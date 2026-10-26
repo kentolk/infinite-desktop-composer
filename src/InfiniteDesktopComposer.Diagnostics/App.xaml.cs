@@ -46,7 +46,7 @@ public partial class App : System.Windows.Application
     }
 }
 
-internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? ScreenshotPath, bool ControlSmoke = false, bool GeometrySmoke = false, bool MovementSmoke = false, string? FixtureExecutable = null, bool OverviewSmoke = false)
+internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? ScreenshotPath, bool ControlSmoke = false, bool GeometrySmoke = false, bool MovementSmoke = false, string? FixtureExecutable = null, bool OverviewSmoke = false, bool SessionSmoke = false)
 {
     public static HostOptions Parse(string[] args)
     {
@@ -55,6 +55,7 @@ internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? S
         var geometrySmoke = false;
         var movementSmoke = false;
         var overviewSmoke = false;
+        var sessionSmoke = false;
         string? fixture = null;
         string? report = null;
         string? screenshot = null;
@@ -77,6 +78,9 @@ internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? S
                 case "--overview-smoke" when !overviewSmoke:
                     overviewSmoke = true;
                     break;
+                case "--session-smoke" when !sessionSmoke:
+                    sessionSmoke = true;
+                    break;
                 case "--fixture-executable" when fixture is null && index + 1 < args.Length:
                     fixture = Path.GetFullPath(args[++index]);
                     break;
@@ -91,8 +95,8 @@ internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? S
             }
         }
 
-        if (((controlSmoke || geometrySmoke || movementSmoke || overviewSmoke) && !smokeTest) || (new[] {controlSmoke, geometrySmoke, movementSmoke, overviewSmoke}.Count(value => value) > 1)
-            || (movementSmoke || overviewSmoke) != (fixture is not null) || (fixture is not null && !File.Exists(fixture))
+        if (((controlSmoke || geometrySmoke || movementSmoke || overviewSmoke || sessionSmoke) && !smokeTest) || (new[] {controlSmoke, geometrySmoke, movementSmoke, overviewSmoke, sessionSmoke}.Count(value => value) > 1)
+            || (movementSmoke || overviewSmoke || sessionSmoke) != (fixture is not null) || (fixture is not null && !File.Exists(fixture))
             || smokeTest != (report is not null && screenshot is not null)
             || (!smokeTest && (report is not null || screenshot is not null))
             || (report is not null && string.Equals(report, screenshot, StringComparison.OrdinalIgnoreCase)))
@@ -100,6 +104,6 @@ internal sealed record HostOptions(bool SmokeTest, string? ReportPath, string? S
             throw new ArgumentException("Smoke requires separate --report and --screenshot paths.");
         }
 
-        return new HostOptions(smokeTest, report, screenshot, controlSmoke, geometrySmoke, movementSmoke, fixture, overviewSmoke);
+        return new HostOptions(smokeTest, report, screenshot, controlSmoke, geometrySmoke, movementSmoke, fixture, overviewSmoke, sessionSmoke);
     }
 }

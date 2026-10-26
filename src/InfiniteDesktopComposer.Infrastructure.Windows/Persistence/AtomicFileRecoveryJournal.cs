@@ -76,7 +76,7 @@ public sealed class AtomicFileRecoveryJournal : IRecoveryJournal
         }
     }
 
-    private static RecoveryDocument Decode(JsonElement root)
+    internal static RecoveryDocument Decode(JsonElement root)
     {
         if (root.GetProperty("SchemaVersion").GetInt32() != 1) throw new InvalidDataException("Unsupported recovery schema.");
         var session = Id(root, "SessionId");

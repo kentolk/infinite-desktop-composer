@@ -108,8 +108,9 @@ public enum ManagementState { Initializing, Ready, Managing, RecoveryRequired, R
 public sealed record SuspendedMonitorPin(Guid WindowId, string MonitorId);
 public sealed record ManagementSnapshot
 {
-    public ManagementSnapshot(ManagementState State, IReadOnlyList<Guid> ManagedWindowIds, IReadOnlyList<MotionResult> Results, int PendingRecoveryCount, string? Message = null, IReadOnlyList<SuspendedMonitorPin>? SuspendedPins = null)
-    { this.State = ManagementValidation.Defined(State); this.ManagedWindowIds = Array.AsReadOnly(ManagedWindowIds.ToArray()); this.Results = Array.AsReadOnly(Results.ToArray()); if (PendingRecoveryCount < 0) throw new ArgumentOutOfRangeException(nameof(PendingRecoveryCount)); this.PendingRecoveryCount = PendingRecoveryCount; this.Message = Message; this.SuspendedPins = Array.AsReadOnly((SuspendedPins ?? []).ToArray()); }
+    public ManagementSnapshot(ManagementState State, IReadOnlyList<Guid> ManagedWindowIds, IReadOnlyList<MotionResult> Results, int PendingRecoveryCount, string? Message = null, IReadOnlyList<SuspendedMonitorPin>? SuspendedPins = null, IReadOnlyList<Persistence.SavedMonitorPin>? MonitorPins = null)
+    { this.State = ManagementValidation.Defined(State); this.ManagedWindowIds = Array.AsReadOnly(ManagedWindowIds.ToArray()); this.Results = Array.AsReadOnly(Results.ToArray()); if (PendingRecoveryCount < 0) throw new ArgumentOutOfRangeException(nameof(PendingRecoveryCount)); this.PendingRecoveryCount = PendingRecoveryCount; this.Message = Message; this.SuspendedPins = Array.AsReadOnly((SuspendedPins ?? []).ToArray()); this.MonitorPins = Array.AsReadOnly((MonitorPins ?? []).ToArray()); }
     public ManagementState State { get; } public IReadOnlyList<Guid> ManagedWindowIds { get; } public IReadOnlyList<MotionResult> Results { get; } public int PendingRecoveryCount { get; } public string? Message { get; }
     public IReadOnlyList<SuspendedMonitorPin> SuspendedPins { get; }
+    public IReadOnlyList<Persistence.SavedMonitorPin> MonitorPins { get; }
 }

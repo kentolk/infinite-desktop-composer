@@ -18,5 +18,6 @@ internal static class RecoveryUiPolicy
 {
     internal static bool CanRestore(ManagementSnapshot? snapshot) => snapshot?.State is
         ManagementState.RecoveryRequired or ManagementState.Recovering or ManagementState.Managing
+        || snapshot is { State: ManagementState.Ready, PendingRecoveryCount: > 0 }
         || snapshot is { State: ManagementState.JournalBlocked, PendingRecoveryCount: > 0 };
 }
