@@ -5,6 +5,7 @@ using System.Text;
 using InfiniteDesktopComposer.Application.Coordinates;
 using InfiniteDesktopComposer.Application.Diagnostics;
 using InfiniteDesktopComposer.Application.Management;
+using InfiniteDesktopComposer.Application.Persistence;
 using InfiniteDesktopComposer.Domain;
 using InfiniteDesktopComposer.Domain.Coordinates;
 
@@ -14,9 +15,14 @@ namespace InfiniteDesktopComposer.Infrastructure.Windows.Management;
 public sealed partial class WindowsWindowMotionPlatform(DiagnosticOptions options) : IWindowMotionPlatform, IWindowLifetimeVerifier
 {
     private readonly DiagnosticOptions options = options ?? throw new ArgumentNullException(nameof(options));
+    private DesktopPreferences userExclusions = DesktopPreferences.Default;
     private readonly WindowsWindowCatalog catalog = new();
     private static string Property(NativeWindowIdentity identity) => "InfiniteDesktopComposer.Identity." + identity.LifetimeId.ToString("N");
     private static nint Handle(NativeWindowIdentity identity) => checked((nint)identity.HandleValue);
+
+    /// <summary>Additional enrollment policy only; existing movement and Recovery keep their original eligibility checks.</summary>
+    public void UpdateUserExclusions(IEnumerable<string>? processNames, IEnumerable<string>? classNames)
+        => Volatile.Write(ref userExclusions, new(excludedProcessNames: processNames, excludedClassNames: classNames));
 
     public CaptureResult Capture(WindowSelection selection)
     {
@@ -32,6 +38,10 @@ public sealed partial class WindowsWindowMotionPlatform(DiagnosticOptions option
             if (facts.ProcessId != selection.ProcessId || !StringComparer.OrdinalIgnoreCase.Equals(facts.ExecutablePath, selection.ExecutablePath) ||
                 !StringComparer.Ordinal.Equals(facts.ClassName, selection.ClassName)) return new(null, MotionOutcome.IdentityMismatch);
             if (!observation.Decision.IsCandidate) return new(null, MotionOutcome.Ineligible, string.Join(", ", observation.Decision.Reasons));
+            var exclusions = Volatile.Read(ref userExclusions);
+            if (exclusions.ExcludedProcessNames.Contains(facts.ProcessName, StringComparer.OrdinalIgnoreCase) ||
+                exclusions.ExcludedClassNames.Contains(facts.ClassName, StringComparer.OrdinalIgnoreCase))
+                return new(null, MotionOutcome.Ineligible, "Excluded from new enrollment by user preferences.");
             var thread = NativeMethods.GetWindowThreadProcessId(handle, out var pid);
             using var process = Process.GetProcessById(selection.ProcessId);
             var identity = new NativeWindowIdentity(Guid.NewGuid(), selection.HandleValue, selection.ProcessId,

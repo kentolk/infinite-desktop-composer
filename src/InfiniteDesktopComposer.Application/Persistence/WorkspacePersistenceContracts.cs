@@ -62,15 +62,17 @@ public sealed record SavedLayout
 
 public sealed record WorkspaceUserSettings
 {
-    public WorkspaceUserSettings(EmergencyHotkey hotkey, LaunchPolicy launchPolicy, bool autoRestoreLastActive = true)
+    public WorkspaceUserSettings(EmergencyHotkey hotkey, LaunchPolicy launchPolicy, bool autoRestoreLastActive = true, DesktopPreferences? desktop = null)
     {
         Hotkey = hotkey ?? throw new ArgumentNullException(nameof(hotkey));
         LaunchPolicy = launchPolicy ?? throw new ArgumentNullException(nameof(launchPolicy));
         AutoRestoreLastActive = autoRestoreLastActive;
+        Desktop = desktop ?? DesktopPreferences.Default;
     }
     public EmergencyHotkey Hotkey { get; }
     public LaunchPolicy LaunchPolicy { get; }
     public bool AutoRestoreLastActive { get; }
+    public DesktopPreferences Desktop { get; }
     public static WorkspaceUserSettings Default { get; } = new(EmergencyHotkey.Default,
         new(1, TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(10)));
 }

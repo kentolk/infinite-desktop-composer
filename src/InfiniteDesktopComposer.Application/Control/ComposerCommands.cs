@@ -10,6 +10,7 @@ public sealed record EndPan(Guid GestureId, ScreenPoint Pointer, double? Timesta
 public sealed record BeginInertia(Guid OperationId) : ComposerCommand;
 public sealed record EndInertia(Guid OperationId) : ComposerCommand;
 public sealed record TickInertia(Guid OperationId, double TimestampMilliseconds) : ComposerCommand;
+public sealed record UpdateInertiaSettings(InertiaSettings Settings) : ComposerCommand;
 public sealed record NavigateCamera(long ExpectedVersion, Guid WorkspaceId, Guid WindowId, CameraState TargetCamera) : ComposerCommand;
 public sealed record EnterOverview(long? ExpectedVersion = null, long? ExpectedInputRevision = null) : ComposerCommand;
 public sealed record EditOverviewBounds(Guid DraftId, Guid WindowId, VirtualRect Bounds) : ComposerCommand;

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using InfiniteDesktopComposer.Application.Control;
 using InfiniteDesktopComposer.Application.Input;
 using InfiniteDesktopComposer.Application.Persistence;
 using InfiniteDesktopComposer.Domain;
@@ -47,18 +48,41 @@ internal static class WorkspaceDefinitionCodec
         }
         catch (Exception error) when (error is not OutOfMemoryException and not InvalidDataException) { throw new InvalidDataException("Saved layout is invalid.", error); }
     }
-    public static string EncodeSettings(WorkspaceUserSettings value) => JsonSerializer.Serialize(new
+    public static string EncodeSettings(WorkspaceUserSettings value)
     {
-        Modifiers = (int)value.Hotkey.Modifiers, value.Hotkey.VirtualKey, value.LaunchPolicy.MaxAttempts,
-        RetryDelayTicks = value.LaunchPolicy.RetryDelay.Ticks, WindowWaitTicks = value.LaunchPolicy.WindowWaitTimeout.Ticks, value.AutoRestoreLastActive
-    });
+        ArgumentNullException.ThrowIfNull(value);
+        var result = JsonSerializer.Serialize(new
+        {
+            Version = 2, Modifiers = (int)value.Hotkey.Modifiers, value.Hotkey.VirtualKey, value.LaunchPolicy.MaxAttempts,
+            RetryDelayTicks = value.LaunchPolicy.RetryDelay.Ticks, WindowWaitTicks = value.LaunchPolicy.WindowWaitTimeout.Ticks, value.AutoRestoreLastActive,
+            Desktop = new
+            {
+                Hud = new { value.Desktop.Hud.Enabled, value.Desktop.Hud.MonitorId, VisibleForTicks = value.Desktop.Hud.VisibleFor.Ticks, FadeDurationTicks = value.Desktop.Hud.FadeDuration.Ticks },
+                value.Desktop.Inertia, value.Desktop.ExcludedProcessNames, value.Desktop.ExcludedClassNames,
+                value.Desktop.StartWithWindows, value.Desktop.StartInputOnLaunch
+            }
+        });
+        ValidateSize(result); return result;
+    }
     public static WorkspaceUserSettings DecodeSettings(string json)
     {
         try
         {
             ValidateSize(json); using var parsed = JsonDocument.Parse(json); var root = parsed.RootElement;
+            var version = root.TryGetProperty("Version", out var savedVersion) ? savedVersion.GetInt32() : 1;
+            if (version is not (1 or 2)) throw new InvalidDataException("Unsupported settings version.");
+            var desktop = DesktopPreferences.Default;
+            if (version == 2)
+            {
+                var saved = root.GetProperty("Desktop"); var hud = saved.GetProperty("Hud"); var inertia = saved.GetProperty("Inertia");
+                desktop = new(new(hud.GetProperty("Enabled").GetBoolean(), Optional(hud, "MonitorId"),
+                        TimeSpan.FromTicks(hud.GetProperty("VisibleForTicks").GetInt64()), TimeSpan.FromTicks(hud.GetProperty("FadeDurationTicks").GetInt64())),
+                    new(inertia.GetProperty("Enabled").GetBoolean(), inertia.GetProperty("RetentionPerFrame").GetDouble(), inertia.GetProperty("StopSpeed").GetDouble()),
+                    Strings(saved, "ExcludedProcessNames"), Strings(saved, "ExcludedClassNames"),
+                    saved.GetProperty("StartWithWindows").GetBoolean(), saved.GetProperty("StartInputOnLaunch").GetBoolean());
+            }
             return new(new((InputModifiers)root.GetProperty("Modifiers").GetInt32(), root.GetProperty("VirtualKey").GetUInt32()),
-                new(root.GetProperty("MaxAttempts").GetInt32(), TimeSpan.FromTicks(root.GetProperty("RetryDelayTicks").GetInt64()), TimeSpan.FromTicks(root.GetProperty("WindowWaitTicks").GetInt64())), root.GetProperty("AutoRestoreLastActive").GetBoolean());
+                new(root.GetProperty("MaxAttempts").GetInt32(), TimeSpan.FromTicks(root.GetProperty("RetryDelayTicks").GetInt64()), TimeSpan.FromTicks(root.GetProperty("WindowWaitTicks").GetInt64())), root.GetProperty("AutoRestoreLastActive").GetBoolean(), desktop);
         }
         catch (Exception error) when (error is not OutOfMemoryException) { throw new InvalidDataException("Saved settings are invalid.", error); }
     }
@@ -71,4 +95,6 @@ internal static class WorkspaceDefinitionCodec
     private static Guid Id(JsonElement root, string name) => root.GetProperty(name).GetGuid();
     private static string Text(JsonElement root, string name) => root.GetProperty(name).GetString() ?? throw new InvalidDataException("Missing " + name);
     private static string? Optional(JsonElement root, string name) => root.GetProperty(name).ValueKind == JsonValueKind.Null ? null : Text(root, name);
+    private static IEnumerable<string> Strings(JsonElement root, string name) => root.GetProperty(name).EnumerateArray()
+        .Select(item => item.GetString() ?? throw new InvalidDataException("Null exclusion."));
 }

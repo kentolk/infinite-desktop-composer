@@ -14,6 +14,7 @@ public sealed class ComposerController : IDisposable
     private CameraState? panCamera;
     private readonly PanVelocityTracker velocityTracker = new();
     private InertiaMotion? inertia;
+    private InertiaSettings inertiaSettings = InertiaSettings.Default;
     private CameraState? inertiaCamera;
     private bool overviewApplying;
     private bool disposed;
@@ -60,6 +61,14 @@ public sealed class ComposerController : IDisposable
             CameraState? newInertiaCamera = null;
             switch (command)
             {
+                case UpdateInertiaSettings update:
+                    if (update.Settings is null || before.Mode is ComposerMode.Overview or ComposerMode.Recovery)
+                        return Reject("Motion settings are blocked in the current mode.", before);
+                    inertiaSettings = update.Settings;
+                    session = session.WithMode(ComposerMode.Normal);
+                    replaceOperation = true;
+                    cancellation = InputCancelReason.NewOperation;
+                    break;
                 case ReplaceManagedWindows replace:
                     if (before.Version != replace.ExpectedVersion || session.Workspace.Id != replace.WorkspaceId || before.Mode is ComposerMode.Overview or ComposerMode.Recovery)
                         return Reject("Stale or blocked management replacement.", before);
@@ -102,9 +111,9 @@ public sealed class ComposerController : IDisposable
                     if (!TryPanCamera(end.Pointer, out var endCamera))
                         return Reject("Pan produced a nonfinite position.", before);
                     session = session.WithCamera(endCamera!).WithMode(ComposerMode.Normal);
-                    if (end.TimestampMilliseconds is { } endTime && velocityTracker.TryRelease(end.Pointer, endTime, out var velocity))
+                    if (inertiaSettings.Enabled && end.TimestampMilliseconds is { } endTime && velocityTracker.TryRelease(end.Pointer, endTime, out var velocity))
                     {
-                        var candidate = new InertiaMotion(velocity!, endTime);
+                        var candidate = new InertiaMotion(velocity!, endTime, inertiaSettings);
                         if (candidate.IsActive)
                         {
                             newInertia = candidate;
@@ -229,7 +238,7 @@ public sealed class ComposerController : IDisposable
                 if (newOperation is { } created) usedOperationIds.Add(created);
                 if (session.Mode != ComposerMode.Panning) { panPointer = null; panCamera = null; velocityTracker.Reset(); }
             }
-            var invalidateExternalQueue = !fromPump && command is CancelInput or RequestRecovery or SwitchWorkspace or BeginPan or BeginInertia or EnterOverview;
+            var invalidateExternalQueue = !fromPump && command is CancelInput or RequestRecovery or SwitchWorkspace or BeginPan or BeginInertia or EnterOverview or UpdateInertiaSettings;
             published = new(before.Version + 1, session, draft, id, cancellation,
                 before.InputRevision + (replaceOperation ? 1 : 0), before.InputQueueEpoch + (invalidateExternalQueue ? 1 : 0));
             store.Commit(published);

@@ -1,3 +1,5 @@
+using InfiniteDesktopComposer.Application.Control;
+
 namespace InfiniteDesktopComposer.Application.Motion;
 
 /// <summary>Cumulative physical screen displacement from the release point.</summary>
@@ -18,10 +20,10 @@ public sealed record InertiaFrame
 /// <summary>Analytic exponential motion. Timestamps are absolute monotonic milliseconds; offsets retain fractions.</summary>
 public sealed class InertiaMotion
 {
-    private const double StopSpeed = 0.02;
+    private readonly double stopSpeed;
     private const double MaximumStepMilliseconds = 60;
     private const double MaximumGapMilliseconds = 250;
-    private static readonly double DecayRate = -Math.Log(0.92) / (1000.0 / 60);
+    private readonly double decayRate;
     private readonly PanVelocity initialVelocity;
     private readonly double stopTimeX;
     private readonly double stopTimeY;
@@ -31,13 +33,16 @@ public sealed class InertiaMotion
     private double offsetY;
     private bool stoppedByGap;
 
-    public InertiaMotion(PanVelocity velocity, double startedAtMilliseconds)
+    public InertiaMotion(PanVelocity velocity, double startedAtMilliseconds, InertiaSettings? settings = null)
     {
         ArgumentNullException.ThrowIfNull(velocity);
         if (!double.IsFinite(startedAtMilliseconds))
             throw new ArgumentOutOfRangeException(nameof(startedAtMilliseconds), "Start time must be finite.");
 
-        initialVelocity = velocity.Capped();
+        settings ??= InertiaSettings.Default;
+        stopSpeed = settings.StopSpeed;
+        decayRate = -Math.Log(settings.RetentionPerFrame) / (1000.0 / 60);
+        initialVelocity = settings.Enabled ? velocity.Capped() : new(0, 0);
         lastTimestampMilliseconds = startedAtMilliseconds;
         stopTimeX = StopTime(initialVelocity.X);
         stopTimeY = StopTime(initialVelocity.Y);
@@ -67,15 +72,15 @@ public sealed class InertiaMotion
         return true;
     }
 
-    private static double StopTime(double velocity) => Math.Abs(velocity) <= StopSpeed
-        ? 0 : Math.Log(Math.Abs(velocity) / StopSpeed) / DecayRate;
+    private double StopTime(double velocity) => Math.Abs(velocity) <= stopSpeed
+        ? 0 : Math.Log(Math.Abs(velocity) / stopSpeed) / decayRate;
 
     private double Offset(double velocity, double stopTime)
     {
         if (stopTime == 0) return 0;
         // Integrate only to this axis's exact stop time, rather than drifting an extra frame below the threshold.
         if (elapsedMilliseconds >= stopTime)
-            return Math.CopySign((Math.Abs(velocity) - StopSpeed) / DecayRate, velocity);
-        return velocity * (1 - Math.Exp(-DecayRate * elapsedMilliseconds)) / DecayRate;
+            return Math.CopySign((Math.Abs(velocity) - stopSpeed) / decayRate, velocity);
+        return velocity * (1 - Math.Exp(-decayRate * elapsedMilliseconds)) / decayRate;
     }
 }
