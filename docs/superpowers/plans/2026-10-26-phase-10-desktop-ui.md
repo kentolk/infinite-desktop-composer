@@ -34,10 +34,10 @@ Files: Application/Persistence/DesktopPreferences.cs, Control/InertiaSettings.cs
 
 Interfaces: HudPreferences(bool enabled=true,string? monitorId=null,TimeSpan? visibleFor=null,TimeSpan? fadeDuration=null), getters Enabled/MonitorId/VisibleFor/FadeDuration, defaults2s/900ms. InertiaSettings(bool enabled=true,double retentionPerFrame=.92,double stopSpeed=.02), Application.Control. DesktopPreferences(HudPreferences? hud=null,InertiaSettings? inertia=null,IEnumerable<string>? excludedProcessNames=null,IEnumerable<string>? excludedClassNames=null,bool startWithWindows=false,bool startInputOnLaunch=false). WorkspaceUserSettings(existing3args,DesktopPreferences? desktop=null), property Desktop. UpdateInertiaSettings(InertiaSettings Settings) atomically cancels old input. IAutostartService bool IsEnabled/get, void SetEnabled(bool). WindowsWindowMotionPlatform.UpdateUserExclusions(processNames,classNames) checks only new Capture.
 
-- [ ] RED defaults/invalid/immutable collections; v1 read/v2 roundtrip/future/corrupt; default/custom/disabled inertia and stale ticks; exclusion denies new capture but permits original Recovery.
-- [ ] Implement typed settings/codec without SQL reset, safe runtime command and capture-only exclusion snapshot.
-- [ ] RED isolated registry owned-value/read-no-write/quoted exe/failure tests; implement per-user autostart, never startup mutation.
-- [ ] Focused GREEN tests, own review/report; root commits/pushes completed increment.
+- [x] RED defaults/invalid/immutable collections; v1 read/v2 roundtrip/future/corrupt; default/custom/disabled inertia and stale ticks; exclusion denies new capture but permits original Recovery.
+- [x] Implement typed settings/codec without SQL reset, safe runtime command and capture-only exclusion snapshot.
+- [x] RED isolated registry owned-value/read-no-write/quoted exe/failure tests; implement per-user autostart, never startup mutation.
+- [x] Focused GREEN tests, own review/report; root commits/pushes completed increment.
 
 ### Task 2: Editor/theme/workspace panel (editor agent)
 
@@ -45,10 +45,10 @@ Files: App.xaml/new DarkTheme.xaml; OverviewWindow.xaml/.cs/new .Editor.cs and t
 
 Interfaces: append DesktopTopology? topology=null to OverviewWindow ctor; events ManageWindowsRequested/SettingsRequested and PinChangeRequested with WindowPinRequest(Guid WindowId,bool Pinned). Add and pin changes enabled only clean draft; root cancels editor, executes existing Normal engine command, reopens. WorkspacePanel forwards existing8smoke helpers and explicit disposal; Unloaded is not final disposal. Wrapper preserves existing static ParseArguments and all internal smoke methods; all settings copies retain Desktop.
 
-- [ ] Pin meaningful bounds-edit/read-only/view-only/empty-monitor regressions before behavior change, preserve existing overview/session smoke.
-- [ ] Implement compact dark resources and remove light overrides; sidebar search/select, finite numeric bounds64x48 min, explicit clean-draft pin/unpin, monitors transformed through source camera, interactive minimap outside DWM overlay (click/drag navigates local view only).
-- [ ] Extract workspace content properly with async lifetime/profile arguments intact; wrap dense toolbar for Settings host.
-- [ ] Build, coordinate old smoke/visual evidence with root, report invariants; root commits/pushes.
+- [x] Pin meaningful bounds-edit/read-only/view-only/empty-monitor regressions before behavior change, preserve existing overview/session smoke.
+- [x] Implement compact dark resources and remove light overrides; sidebar search/select, finite numeric bounds64x48 min, explicit clean-draft pin/unpin, monitors transformed through source camera, interactive minimap outside DWM overlay (click/drag navigates local view only).
+- [x] Extract workspace content properly with async lifetime/profile arguments intact; wrap dense toolbar for Settings host.
+- [x] Build, coordinate old smoke/visual evidence with root, report invariants; root commits/pushes.
 
 ### Task 3: HUD (HUD agent)
 
@@ -56,29 +56,29 @@ Files: Application/Hud/HudPlacement.cs+tests; Diagnostics/HudWindow.xaml/.cs and
 
 Interfaces: HudWindow(Func<DesktopTopology> topology), Configure(HudPreferences), ShowStatus(string), RefreshPlacement(), Dispose(). Pure placement uses persistent match→primary/first, known DPI,300x40DIP bottomcenter8DIP; no stored-choice mutation. HudSmokeProbe.RunAsync(Func<DesktopTopology>) returns evidence for root smoke.
 
-- [ ] RED negatives/gaps/DPI/fallback/clamp/no-monitor placement; implement.
-- [ ] Owned layered nonactivating clickthrough HWND, transparent hit test, coalesced DPI/display/workarea refresh.
-- [ ] Generation-safe repeated show/configure/fade1→0+Hide, disabled/disposed cannot resurrect.
-- [ ] Owned native smoke styles/foreground/midfade/finalhidden/repeat/disabled, coordinated with root; report and root commit/push.
+- [x] RED negatives/gaps/DPI/fallback/clamp/no-monitor placement; implement.
+- [x] Owned layered nonactivating clickthrough HWND, transparent hit test, coalesced DPI/display/workarea refresh.
+- [x] Generation-safe repeated show/configure/fade1→0+Hide, disabled/disposed cannot resurrect.
+- [x] Owned native smoke styles/foreground/midfade/finalhidden/repeat/disabled, coordinated with root; report and root commit/push.
 
 ### Task 4: Tray/settings/picker integration (root)
 
 Files: MainWindow.Desktop.cs/Settings.cs/Picker.cs as needed; SettingsWindow.xaml/.cs; WindowPickerWindow.xaml/.cs; App/HostOptions, MainWindow lifecycle/control/session, Diagnostics csproj. Diagnostic host remains on-demand.
 
-- [ ] RED tray-only startup/close-to-tray versus Exit, desktop CLI/isolation evidence.
-- [ ] Create NotifyIcon before fallible persistence initialization; single-instance windows/actions/failure status/Recovery when storage blocked. Exit closes editors, stops input, flushes sessions, recovers engine, disposes storage/HUD/tray once; hidden lifetime host stays accessible after all visible windows close.
-- [ ] Settings input/hotkey/inertia/HUD monitor+fade preview/exclusions/workspaces/autostart/diagnostics. Preserve disconnected saved monitor choice as labelled selectable entry and retain Desktop in legacy settings reconstructions. Show registry/hotkey apply failure distinctly.
-- [ ] Picker eligible-window scan/stable selection/clear refusal; clean editor→Normal→ManageNew→reopen. Never alter draft native windows prematurely.
-- [ ] Apply controller/capture/catalog prefs without filtering runtime inventory; input starts only explicit choice, startup keeps old Recovery gate.
-- [ ] Wire sparse meaningful HUD statuses and cached placement topology, no per-frame DPI probes.
-- [ ] Desktop smoke own fixtures/isolated SQLite: editor/settings/tray/HUD/workspaces/Recovery/cleanup; retain old6smoke. Build/test, root commit/push.
+- [x] RED tray-only startup/close-to-tray versus Exit, desktop CLI/isolation evidence.
+- [x] Create NotifyIcon before fallible persistence initialization; single-instance windows/actions/failure status/Recovery when storage blocked. Exit closes editors, stops input, flushes sessions, recovers engine, disposes storage/HUD/tray once; hidden lifetime host stays accessible after all visible windows close.
+- [x] Settings input/hotkey/inertia/HUD monitor+fade preview/exclusions/workspaces/autostart/diagnostics. Preserve disconnected saved monitor choice as labelled selectable entry and retain Desktop in legacy settings reconstructions. Show registry/hotkey apply failure distinctly.
+- [x] Picker eligible-window scan/stable selection/clear refusal; clean editor→Normal→ManageNew→reopen. Never alter draft native windows prematurely.
+- [x] Apply controller/capture/catalog prefs without filtering runtime inventory; input starts only explicit choice, startup keeps old Recovery gate.
+- [x] Wire sparse meaningful HUD statuses and cached placement topology, no per-frame DPI probes.
+- [x] Desktop smoke own fixtures/isolated SQLite: editor/settings/tray/HUD/workspaces/Recovery/cleanup; retain old6smoke. Build/test, root commit/push.
 
 ### Task 5: Release/review/delivery (root)
 
 Files: scripts/Publish-Portable.ps1, Diagnostics/Verify-DesktopSmoke.ps1, docs/phase-10-status.md, README/spec/roadmap and app icon if needed.
 
-- [ ] Publish self-contained win-x64 folder+ZIP under ignored artifacts/phase10; packaged smoke uses isolated data/owned fixture and validates native SQLite.
-- [ ] Validate compact dark contrast, keyboard/Esc, tray-only startup, monitor/DPI placement, migration and safe exit.
-- [ ] Standard Release build/test and old/new smokes serial native; exact failures/hardware limits, no skip/false-green.
-- [ ] Fresh whole-change review on most-capable model; reproduce/fix material findings with focused tests in one final fix wave.
-- [ ] Update docs/ledger/checklist, staged audit, commit/push private task branch, exact remote SHA and portable delivery link.
+- [x] Publish final self-contained win-x64 folder+ZIP under ignored artifacts/phase10; packaged smoke uses isolated data/owned fixture and validates native SQLite. InfiniteDesktopComposer-win-x64-release.zip: 73,701,178 bytes, SHA256 3373F4E039F77A621D73213433D3518BBA40E8FF3CC3890418C41F1FC6440A70; packaged DesktopSmoke/FailureRecovery green, all 472 ZIP files match the publish directory by SHA256.
+- [x] Validate compact dark contrast, keyboard/Esc, tray-only startup, monitor/DPI placement, migration and safe exit on available desktop/owned fixtures. Hardware hotplug, mixed-DPI matrix and target-application/User Story acceptance remain open as documented.
+- [x] Standard Release build/test and old/new smokes serial native; exact failures/hardware limits, no skip/false-green. Final build: 0 warnings/errors; core 526/526 + Windows 157/157 = 683, 0 skipped, exit 0; all seven WPF smokes passed before the final autostart-only correction. Earlier four foreground setup refusals remain historical; opt-in own-window activation handoff/ordinary Cua click is recorded in phase-10-status.md.
+- [x] Fresh whole-change review on most-capable model; reproduce/fix material findings with focused tests in one final fix wave. Scoped independent review marked the original four findings addressed; its additional old-portable-path autostart P2 was fixed in a92c045 with isolated-registry RED/GREEN, seven UserAutostart tests and root self-review. No second independent clean review is claimed.
+- [x] Update docs/ledger/checklist and audit release evidence/links; code commit/push private task branch verified at a92c0459b13d716f4772e389b6299335b8214def, portable delivery link recorded. Final documentation checkpoint prepared for root commit/push and remote-SHA verification.
