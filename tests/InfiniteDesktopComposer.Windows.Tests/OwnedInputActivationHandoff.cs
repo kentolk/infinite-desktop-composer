@@ -40,8 +40,8 @@ internal static class OwnedInputActivationHandoff
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!isOwnedWindow()) return false;
-                if (isOwnedForeground()) return true;
                 if (elapsed.Elapsed >= duration) return false;
+                if (isOwnedForeground()) return true;
                 cancellationToken.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(25));
             }
         }

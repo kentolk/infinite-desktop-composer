@@ -13,9 +13,14 @@ public partial class MainWindow
     private void OpenDesktopSettings(string? section = null)
     {
         if (_closed) return;
+        if (_sessions?.IsSettingsReady != true)
+        {
+            DesktopFeedback("Настройки ещё не загружены или хранилище недоступно. Диагностика, Recovery и выход доступны в трее.");
+            return;
+        }
         if (_settingsWindow is { IsVisible: true })
         { if (section is not null) _settingsWindow.SelectSection(section); _settingsWindow.Activate(); return; }
-        var current = _sessions?.Settings ?? WorkspaceUserSettings.Default;
+        var current = _sessions.Settings;
         var monitors = new List<DesktopMonitorChoice> { new(null, "Основной монитор") };
         var topology = ReadDesktopTopology();
         var index = 0;
@@ -45,18 +50,11 @@ public partial class MainWindow
 
     private async Task<string?> SaveDesktopSettingsAsync(WorkspaceUserSettings settings)
     {
-        if (_sessions is null) throw new InvalidOperationException("Хранилище недоступно. Откройте диагностику.");
+        if (_sessions?.IsSettingsReady != true) throw new InvalidOperationException("Настройки не загружены. Откройте диагностику.");
         var before = _sessions.Settings;
-        var inertiaChanged = before.Desktop.Inertia != settings.Desktop.Inertia;
-        if (inertiaChanged && _controller.Snapshot.Mode is ComposerMode.Overview or ComposerMode.Recovery)
-            throw new InvalidOperationException("Для изменения инерции завершите черновик редактора или восстановление.");
-        await _sessions.SaveSettingsAsync(settings, _lifetime.Token);
+        var inertiaWarning = await DesktopSettingsCommit.SaveAsync(_sessions, _controller, settings, _lifetime.Token);
         var warnings = new List<string>();
-        if (inertiaChanged)
-        {
-            var result = _controller.Dispatch(new UpdateInertiaSettings(settings.Desktop.Inertia));
-            if (!result.Applied) warnings.Add(result.RejectionReason ?? "Инерция не применена к текущей операции.");
-        }
+        if (inertiaWarning is not null) warnings.Add(inertiaWarning);
         _motionPlatform?.UpdateUserExclusions(settings.Desktop.ExcludedProcessNames, settings.Desktop.ExcludedClassNames);
         _hud?.Configure(settings.Desktop.Hud);
         if (_input.IsRunning && before.Hotkey != settings.Hotkey)
@@ -69,8 +67,7 @@ public partial class MainWindow
             if (_autostart is null) { if (settings.Desktop.StartWithWindows) warnings.Add("Автозапуск недоступен для текущего способа запуска."); }
             else if (_options.DataDirectory is not null)
             { if (settings.Desktop.StartWithWindows) warnings.Add("Автозапуск отдельного каталога данных не настроен."); }
-            else if (!_options.SmokeTest && (before.Desktop.StartWithWindows != settings.Desktop.StartWithWindows ||
-                settings.Desktop.StartWithWindows && !_autostart.IsEnabled)) _autostart.SetEnabled(settings.Desktop.StartWithWindows);
+            else if (!_options.SmokeTest) DesktopSettingsCommit.ApplyAutostart(_autostart, settings.Desktop.StartWithWindows);
         }
         catch (Exception error) { warnings.Add("Автозапуск не применён: " + error.Message); }
         HotkeyControl.IsChecked = settings.Hotkey.Modifiers.HasFlag(InputModifiers.Control);

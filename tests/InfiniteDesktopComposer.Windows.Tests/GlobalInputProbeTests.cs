@@ -63,7 +63,8 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         try
         {
             var request = new OwnedInputActivationRequest(123, DateTime.UtcNow, "0x456", "class", "title", Guid.NewGuid());
-            Assert.False(OwnedInputActivationHandoff.TryWait(directory, request, () => true, () => false,
+            Assert.False(OwnedInputActivationHandoff.TryWait(directory, request, () => true,
+                () => throw new InvalidOperationException("Expired handoff must reject before foreground acceptance."),
                 CancellationToken.None, TimeSpan.Zero));
             Assert.Empty(Directory.GetFiles(directory));
             var ownershipChecks = 0;

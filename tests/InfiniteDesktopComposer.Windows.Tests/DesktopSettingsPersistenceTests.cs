@@ -1,7 +1,14 @@
 using System.Text.Json;
+using InfiniteDesktopComposer.Application;
 using InfiniteDesktopComposer.Application.Control;
 using InfiniteDesktopComposer.Application.Input;
 using InfiniteDesktopComposer.Application.Persistence;
+using InfiniteDesktopComposer.Application.Management;
+using InfiniteDesktopComposer.Application.Restoration;
+using InfiniteDesktopComposer.Application.Sessions;
+using InfiniteDesktopComposer.Diagnostics;
+using InfiniteDesktopComposer.Domain;
+using InfiniteDesktopComposer.Infrastructure.Windows.Management;
 using InfiniteDesktopComposer.Infrastructure.Windows.Persistence;
 using Microsoft.Data.Sqlite;
 
@@ -41,8 +48,10 @@ public sealed class DesktopSettingsPersistenceTests
     [InlineData("{\"Version\":2}")]
     public void InvalidOrFutureSettingsAreRejected(string payload) => Assert.Throws<InvalidDataException>(() => WorkspaceDefinitionCodec.DecodeSettings(payload));
 
-    [Fact]
-    public async Task InvalidSettingsReadNeverOverwritesStoredBytesOrDatabaseSchema()
+    [Theory]
+    [InlineData("{\"Version\":99}")]
+    [InlineData("not-json")]
+    public async Task RejectedSettingsCannotBeOverwrittenThroughDesktopSave(string payload)
     {
         var directory = Path.Combine(Path.GetTempPath(), "IDC-settings-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory); var path = Path.Combine(directory, "workspaces.db");
@@ -53,15 +62,35 @@ public sealed class DesktopSettingsPersistenceTests
             {
                 connection.Open(); using var write = connection.CreateCommand();
                 write.CommandText = "INSERT INTO UserSettings(Key,Value) VALUES('preferences',$payload)";
-                write.Parameters.AddWithValue("$payload", "{\"Version\":99}"); write.ExecuteNonQuery();
+                write.Parameters.AddWithValue("$payload", payload); write.ExecuteNonQuery();
             }
             await using (var reopened = new SqliteWorkspaceStore(path))
+            {
                 await Assert.ThrowsAsync<InvalidDataException>(() => reopened.GetSettingsAsync(TestContext.Current.CancellationToken));
+                var state = new ComposerStateStore(new(new(Guid.NewGuid(), "Rejected preferences"), new(new(0, 0), 1), []));
+                using var controller = new ComposerController(state);
+                var platform = new WindowsWindowMotionPlatform(new(Environment.ProcessId));
+                await using var engine = new WindowManagementEngine(controller, state, platform, reopened.RecoveryJournal);
+                var forbidden = new NoDiscoveryOrLaunch();
+                await using var coordinator = new WorkspaceCoordinator(reopened, state, controller, engine,
+                    forbidden, new WindowMatchingService(), forbidden, () => throw new InvalidOperationException("topology must not be read"));
+                await Assert.ThrowsAsync<InvalidDataException>(() => coordinator.InitializeAsync(TestContext.Current.CancellationToken));
+                Assert.False(coordinator.IsSettingsReady);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => DesktopSettingsCommit.SaveAsync(coordinator, controller,
+                    WorkspaceUserSettings.Default, TestContext.Current.CancellationToken));
+                Assert.True(controller.Dispatch(new RequestRecovery()).Applied);
+            }
             using var verify = new SqliteConnection($"Data Source={path};Pooling=False"); verify.Open();
             using var read = verify.CreateCommand(); read.CommandText = "SELECT Value FROM UserSettings WHERE Key='preferences'";
-            Assert.Equal("{\"Version\":99}", read.ExecuteScalar());
+            Assert.Equal(payload, read.ExecuteScalar());
             read.CommandText = "PRAGMA user_version"; Assert.Equal(2L, read.ExecuteScalar());
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    private sealed class NoDiscoveryOrLaunch : IRuntimeWindowSource, IApplicationLaunchService
+    {
+        public Task<IReadOnlyList<RuntimeWindow>> ReadAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("discovery is forbidden");
+        public Task<LaunchResult> LaunchAsync(WindowPlacement placement, LaunchPolicy policy, CancellationToken cancellationToken) => throw new InvalidOperationException("launch is forbidden");
     }
 }

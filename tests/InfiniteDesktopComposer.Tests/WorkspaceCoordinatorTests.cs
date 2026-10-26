@@ -21,6 +21,35 @@ public sealed class WorkspaceCoordinatorTests
     private static RuntimeWindow Runtime(long handle = 1, string process = "fixture") => new(Guid.NewGuid(), (nint)handle, 10, process, "fixture.exe", "fixture", "Editor");
 
     [Fact]
+    public async Task FailedSettingsInitializationNeverAuthorizesSavingDefaults()
+    {
+        await using var f = new Fixture();
+        f.Persistence.ReadSettings = _ => throw new InvalidDataException("future or corrupt settings");
+        await Assert.ThrowsAsync<InvalidDataException>(() => f.Coordinator.InitializeAsync(Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Coordinator.SaveSettingsAsync(WorkspaceUserSettings.Default, Token));
+        Assert.Equal(0, f.Persistence.SettingsWrites);
+        Assert.True(f.Controller.Dispatch(new RequestRecovery()).Applied);
+    }
+
+    [Fact]
+    public async Task SaveRequestedDuringInitializationCannotQueueStaleDefaultsForLater()
+    {
+        await using var f = new Fixture();
+        var loaded = new TaskCompletionSource<WorkspaceUserSettings>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var selected = new WorkspaceUserSettings(WorkspaceUserSettings.Default.Hotkey, WorkspaceUserSettings.Default.LaunchPolicy,
+            false, new(hud: new(monitorId: "saved-monitor"), inertia: new(false)));
+        f.Persistence.ReadSettings = _ => loaded.Task;
+        var initializing = f.Coordinator.InitializeAsync(Token);
+        async Task SaveStaleAsync() => await f.Coordinator.SaveSettingsAsync(WorkspaceUserSettings.Default, Token);
+        var staleSave = SaveStaleAsync();
+        loaded.SetResult(selected);
+        await initializing;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => staleSave);
+        Assert.Equal(0, f.Persistence.SettingsWrites);
+        Assert.Same(selected, f.Coordinator.Settings);
+    }
+
+    [Fact]
     public async Task StartupRestoresOnlyLastActiveAndExistingUniqueBeforeLaunch()
     {
         var first = Definition("First"); var second = Definition("Second", enabled: true);
@@ -331,7 +360,7 @@ public sealed class WorkspaceCoordinatorTests
         public RuntimeSource Runtime { get; } = new();
         public Launcher Launcher { get; } = new();
         public WorkspaceCoordinator Coordinator { get; }
-        private Fixture(Action<ComposerStateStore, ComposerController>? beforeCoordinator = null)
+        internal Fixture(Action<ComposerStateStore, ComposerController>? beforeCoordinator = null)
         {
             Controller = new(Store); Engine = new(Controller, Store, Platform, Journal);
             beforeCoordinator?.Invoke(Store, Controller);
@@ -361,6 +390,9 @@ public sealed class WorkspaceCoordinatorTests
         public Dictionary<Guid, SavedLayout> Layouts { get; } = [];
         public Guid? Active; public int Writes; public bool Fail; public Action? BeforeSave;
         public WorkspaceUserSettings Settings = WorkspaceUserSettings.Default;
+        public int SettingsWrites;
+        public Func<CancellationToken, Task<WorkspaceUserSettings>>? ReadSettings;
+        public Func<CancellationToken, Task>? BeforeSettingsSave;
         public Task<IReadOnlyList<WorkspaceIdentity>> ListAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<WorkspaceIdentity>>(Definitions.Values.Select(value => value.Session.Workspace).ToArray());
         public Task<WorkspaceSession> GetAsync(WorkspaceIdentity workspace, CancellationToken cancellationToken) => Task.FromResult(Definitions[workspace.Id].Session);
         public Task<WorkspaceSession?> GetLastActiveAsync(CancellationToken cancellationToken) => Task.FromResult(Active is { } id ? Definitions[id].Session : null);
@@ -373,7 +405,8 @@ public sealed class WorkspaceCoordinatorTests
         public Task<IReadOnlyList<SavedLayout>> ListLayoutsAsync(Guid workspaceId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<SavedLayout>>(Layouts.Values.Where(layout => layout.Definition.Session.Workspace.Id == workspaceId).ToArray());
         public Task<SavedLayout?> GetLayoutAsync(Guid layoutId, CancellationToken cancellationToken) => Task.FromResult(Layouts.GetValueOrDefault(layoutId));
         public Task SaveLayoutAsync(SavedLayout layout, CancellationToken cancellationToken) { Layouts[layout.Id] = layout; return Task.CompletedTask; }
-        public Task<WorkspaceUserSettings> GetSettingsAsync(CancellationToken cancellationToken) => Task.FromResult(Settings);
-        public Task SaveSettingsAsync(WorkspaceUserSettings settings, CancellationToken cancellationToken) { Settings = settings; return Task.CompletedTask; }
+        public Task<WorkspaceUserSettings> GetSettingsAsync(CancellationToken cancellationToken) => ReadSettings?.Invoke(cancellationToken) ?? Task.FromResult(Settings);
+        public async Task SaveSettingsAsync(WorkspaceUserSettings settings, CancellationToken cancellationToken)
+        { if (BeforeSettingsSave is { } before) await before(cancellationToken); SettingsWrites++; Settings = settings; }
     }
 }

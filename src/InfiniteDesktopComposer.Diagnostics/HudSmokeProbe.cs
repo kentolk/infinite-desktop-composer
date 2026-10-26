@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using InfiniteDesktopComposer.Application.Coordinates;
 using InfiniteDesktopComposer.Application.Persistence;
@@ -11,7 +12,7 @@ internal static class HudSmokeProbe
     internal static async Task<HudSmokeEvidence> RunAsync(Func<DesktopTopology> topology)
     {
         bool styles = false, hitTest = false, foreground = false, placed = false, smooth = false,
-            hidden = false, repeat = false, disabled = false, disposed = false;
+            hidden = false, repeat = false, disabled = false, disposed = false, failureRecovery = false;
         double midOpacity = 0;
         string? error = null;
         HudWindow? hud = null;
@@ -48,6 +49,7 @@ internal static class HudSmokeProbe
             hud.Configure(new(enabled: false));
             hud.ShowStatus("Это сообщение отключено");
             disabled = !hud.IsVisible && hud.Opacity == 0 && !IsWindowVisible(handle);
+            failureRecovery = await VerifyFailureRecoveryAsync(topology);
             hud.Dispose();
             hud.ShowStatus("Закрытый HUD не возобновляется");
             disposed = !IsWindow(handle) && !hud.IsVisible && hud.Opacity == 0;
@@ -57,8 +59,44 @@ internal static class HudSmokeProbe
             error = exception.GetType().Name;
         }
         finally { hud?.Dispose(); }
-        return new(styles && hitTest && foreground && placed && smooth && hidden && repeat && disabled && disposed && error is null,
-            styles, hitTest, foreground, placed, smooth, hidden, repeat, disabled, disposed, midOpacity, error);
+        return new(styles && hitTest && foreground && placed && smooth && hidden && repeat && disabled && disposed && failureRecovery && error is null,
+            styles, hitTest, foreground, placed, smooth, hidden, repeat, disabled, disposed, midOpacity, error, failureRecovery);
+    }
+
+    private static async Task<bool> VerifyFailureRecoveryAsync(Func<DesktopTopology> topology)
+    {
+        // Every native operation remains limited to these probe-owned HUD handles.
+        var live = topology();
+        var monitor = live.Monitors.FirstOrDefault(value => value.Dpi is not null);
+        if (monitor is null) return false;
+        const string savedMonitor = "IDC-HUD-failure-probe-disconnected";
+        var reconnected = new DesktopTopology([new(monitor.RuntimeId, monitor.Bounds, monitor.WorkArea,
+            true, monitor.Dpi, savedMonitor)]);
+        bool topologyFails = false, nativeFails = false, reconnect = false;
+        var reported = 0;
+        DesktopTopology Read() => topologyFails ? throw new InvalidOperationException("injected topology failure") : reconnect ? reconnected : live;
+        using var owned = new HudWindow(Read, _ => reported++, (handle, plan) =>
+        {
+            if (nativeFails) throw new Win32Exception(5, "injected owned HUD placement failure");
+            HudWindow.PlaceNative(handle, plan);
+        });
+        owned.Configure(new(monitorId: savedMonitor, visibleFor: TimeSpan.FromSeconds(3)));
+        bool Hidden() => !owned.IsVisible && owned.Opacity == 0 && !IsWindowVisible(owned.NativeHandle) && owned.Placement is null;
+        for (var kind = 0; kind < 2; kind++)
+        {
+            owned.ShowStatus("HUD · before refresh failure");
+            if (!owned.IsVisible || owned.Opacity <= 0) return false;
+            topologyFails = kind == 0; nativeFails = kind == 1;
+            SendMessageW(owned.NativeHandle, 0x007E, 0, 0); // queued WM_DISPLAYCHANGE placement path
+            if (!await UntilAsync(Hidden, TimeSpan.FromSeconds(2))) return false;
+            owned.ShowStatus("HUD · ordinary status failure");
+            if (!Hidden()) return false;
+            topologyFails = nativeFails = false;
+            reconnect = true;
+            owned.ShowStatus("HUD · recovered");
+            if (!owned.IsVisible || owned.Opacity <= 0 || owned.Placement?.Monitor.PersistentId != savedMonitor) return false;
+        }
+        return reported == 4;
     }
 
     private static async Task<bool> UntilAsync(Func<bool> condition, TimeSpan timeout)
@@ -82,4 +120,4 @@ internal static class HudSmokeProbe
 
 internal sealed record HudSmokeEvidence(bool Passed, bool NativeStyles, bool TransparentHitTest, bool ForegroundUnchanged,
     bool PlacementInsideWorkArea, bool SmoothFade, bool HiddenAtZero, bool RepeatSafe, bool DisabledHidden,
-    bool DisposeSafe, double MidFadeOpacity, string? ErrorType);
+    bool DisposeSafe, double MidFadeOpacity, string? ErrorType, bool FailureRecovery);

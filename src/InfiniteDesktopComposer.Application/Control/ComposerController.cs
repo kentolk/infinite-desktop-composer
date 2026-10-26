@@ -26,6 +26,7 @@ public sealed class ComposerController : IDisposable
     }
 
     public ComposerSnapshot Snapshot => store.Snapshot;
+    public InertiaSettings AppliedInertiaSettings { get { lock (gate) return inertiaSettings; } }
     public bool IsInertiaRunning { get { lock (gate) return !disposed && Snapshot.Mode == ComposerMode.Inertia && inertia is { IsActive: true }; } }
     public CancellationToken OperationToken
     {

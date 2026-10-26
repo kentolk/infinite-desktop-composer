@@ -66,7 +66,7 @@ if ($desktop.ArbitraryUserWindowsMoved -ne $false) { throw 'Desktop smoke must m
 if ($null -ne $desktop.Error) { throw "Desktop smoke reported an error: $($desktop.Error)" }
 $hud = $desktop.Hud
 foreach ($field in @('Passed', 'NativeStyles', 'TransparentHitTest', 'ForegroundUnchanged', 'PlacementInsideWorkArea',
-    'SmoothFade', 'HiddenAtZero', 'RepeatSafe', 'DisabledHidden', 'DisposeSafe')) {
+    'SmoothFade', 'HiddenAtZero', 'RepeatSafe', 'DisabledHidden', 'DisposeSafe', 'FailureRecovery')) {
     if ($hud.$field -ne $true) { throw "Missing HUD evidence: $field" }
 }
 if ($hud.MidFadeOpacity -le 0 -or $hud.MidFadeOpacity -ge 1 -or $null -ne $hud.ErrorType) { throw 'HUD fade or error evidence is invalid.' }

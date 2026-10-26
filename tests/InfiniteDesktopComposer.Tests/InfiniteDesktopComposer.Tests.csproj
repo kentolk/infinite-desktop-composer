@@ -18,5 +18,7 @@
     <Using Include="Xunit" />
     <Compile Include="../../src/InfiniteDesktopComposer.Diagnostics/RecoveryCommandSink.cs" Link="Host/RecoveryCommandSink.cs" />
     <Compile Include="../../src/InfiniteDesktopComposer.Diagnostics/OverviewEditorGeometry.cs" Link="Host/OverviewEditorGeometry.cs" />
+    <Compile Include="../../src/InfiniteDesktopComposer.Diagnostics/DesktopSettingsCommit.cs" Link="Host/DesktopSettingsCommit.cs" />
+    <Compile Include="../../src/InfiniteDesktopComposer.Diagnostics/HudFailureBoundary.cs" Link="Host/HudFailureBoundary.cs" />
   </ItemGroup>
 </Project>

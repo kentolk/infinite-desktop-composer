@@ -54,14 +54,14 @@ public partial class MainWindow
             if (_closed) return;
             await InitializeManagementAsync();
             if (_closed) return;
-            if (_sessions is not null)
+            if (_sessions?.IsSettingsReady == true)
             {
                 ApplyDesktopPreferences(_sessions.Settings.Desktop);
                 if (_sessions.Settings.Desktop.StartInputOnLaunch && !_startupSessionPending)
                     await SetDesktopInputAsync(true);
             }
             if (_startupSessionPending) DesktopFeedback("Нужно подтверждение восстановления. Откройте «Вернуть окна» в трее.");
-            else if (_sessions is null) DesktopFeedback(ManagementStatusText.Text);
+            else if (_sessions?.IsSettingsReady != true) DesktopFeedback(ManagementStatusText.Text);
             else _hud?.ShowStatus(_sessions.ActiveDefinition?.Session.Workspace.Name ?? "Рабочее");
         }
         catch (Exception error) { DesktopFeedback("Запуск: " + error.Message); }
@@ -71,7 +71,8 @@ public partial class MainWindow
     private void InitializeDesktopShell()
     {
         if (_tray is not null) return;
-        _hud = new HudWindow(ReadDesktopTopology);
+        // This diagnostic path deliberately avoids DesktopFeedback, which publishes to the HUD again.
+        _hud = new HudWindow(ReadDesktopTopology, error => ManagementResultsText.Text = "HUD недоступен: " + error.Message);
         try { _autostart = new WindowsUserAutostartService(DesktopExecutablePath()); }
         catch (Exception error) { ManagementResultsText.Text = "Автозапуск недоступен: " + error.Message; }
         var menu = new Forms.ContextMenuStrip
@@ -180,7 +181,7 @@ public partial class MainWindow
     {
         if (_closed) throw new InvalidOperationException("Приложение завершает работу.");
         if (_options.SmokeTest && enabled) throw new InvalidOperationException("Проверка интерфейса не включает глобальный ввод.");
-        if (enabled && (_sessions is null || _management?.Snapshot.State is not (ManagementState.Ready or ManagementState.Managing) || _startupSessionPending))
+        if (enabled && (_sessions?.IsSettingsReady != true || _management?.Snapshot.State is not (ManagementState.Ready or ManagementState.Managing) || _startupSessionPending))
             throw new InvalidOperationException("Сначала разрешите восстановление или ошибку хранилища.");
         await _inputLifecycle.WaitAsync(_lifetime.Token);
         try

@@ -14,14 +14,19 @@ namespace InfiniteDesktopComposer.Diagnostics;
 public partial class HudWindow : Window, IDisposable
 {
     private readonly Func<DesktopTopology> topology;
+    private readonly Action<Exception>? diagnostic;
+    private readonly Action<nint, HudPlacementPlan> place;
     private HudPreferences preferences = HudPreferences.Default;
     private HwndSource? source;
     private long generation;
     private bool disposed, placementQueued;
 
-    internal HudWindow(Func<DesktopTopology> topology)
+    internal HudWindow(Func<DesktopTopology> topology, Action<Exception>? diagnostic = null,
+        Action<nint, HudPlacementPlan>? place = null)
     {
         this.topology = topology ?? throw new ArgumentNullException(nameof(topology));
+        this.diagnostic = diagnostic;
+        this.place = place ?? PlaceNative;
         InitializeComponent();
         SourceInitialized += (_, _) => InitializeNative();
         Closed += (_, _) => Release();
@@ -43,6 +48,11 @@ public partial class HudWindow : Window, IDisposable
     {
         Dispatcher.VerifyAccess();
         if (disposed || !preferences.Enabled || string.IsNullOrWhiteSpace(text)) return;
+        HudFailureBoundary.TryRun(() => ShowStatusCore(text), FailClosed, diagnostic);
+    }
+
+    private void ShowStatusCore(string text)
+    {
         StopAndHide();
         StatusText.Text = text;
         _ = new WindowInteropHelper(this).EnsureHandle();
@@ -70,6 +80,11 @@ public partial class HudWindow : Window, IDisposable
     {
         Dispatcher.VerifyAccess();
         if (disposed || !IsVisible || source is null) return;
+        HudFailureBoundary.TryRun(RefreshPlacementCore, FailClosed, diagnostic);
+    }
+
+    private void RefreshPlacementCore()
+    {
         if (!HudPlacement.TryCreate(topology(), preferences.MonitorId, out var plan))
         {
             Placement = null;
@@ -81,12 +96,21 @@ public partial class HudWindow : Window, IDisposable
         var dpi = plan.Monitor.Dpi!;
         Width = bounds.Width / dpi.ScaleX;
         Height = bounds.Height / dpi.ScaleY;
-        if (!SetWindowPos(source.Handle, new nint(-1), bounds.Left, bounds.Top, checked((int)bounds.Width),
+        place(source!.Handle, plan);
+    }
+
+    internal static void PlaceNative(nint handle, HudPlacementPlan plan)
+    {
+        var bounds = plan.Bounds;
+        if (!SetWindowPos(handle, new nint(-1), bounds.Left, bounds.Top, checked((int)bounds.Width),
                 checked((int)bounds.Height), 0x0010 | 0x0200)) // NOACTIVATE | NOOWNERZORDER
-        {
-            StopAndHide();
             throw new Win32Exception(Marshal.GetLastPInvokeError(), "Could not place the owned status window.");
-        }
+    }
+
+    private void FailClosed()
+    {
+        Placement = null;
+        StopAndHide();
     }
 
     private void InitializeNative()

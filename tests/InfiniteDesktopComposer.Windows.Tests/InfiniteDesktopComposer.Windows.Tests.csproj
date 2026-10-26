@@ -18,5 +18,6 @@
     <ProjectReference Include="../../src/InfiniteDesktopComposer.Infrastructure.Windows/InfiniteDesktopComposer.Infrastructure.Windows.csproj" />
     <ProjectReference Include="../../src/InfiniteDesktopComposer.Application/InfiniteDesktopComposer.Application.csproj" />
     <Using Include="Xunit" />
+    <Compile Include="../../src/InfiniteDesktopComposer.Diagnostics/DesktopSettingsCommit.cs" Link="Host/DesktopSettingsCommit.cs" />
   </ItemGroup>
 </Project>

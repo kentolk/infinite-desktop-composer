@@ -41,6 +41,7 @@ public sealed partial class WorkspaceCoordinator : IWorkspaceRestoreService, IAs
     }
     public WorkspaceDefinition? ActiveDefinition { get; private set; }
     public WorkspaceUserSettings Settings { get; private set; } = WorkspaceUserSettings.Default;
+    public bool IsSettingsReady => Volatile.Read(ref initialized) && !disposed;
     public string? LastError { get; private set; }
     public WorkspaceRestoreResult? LastRestoreResult { get; private set; }
     public bool IsRestoring { get; private set; }
@@ -72,11 +73,17 @@ public sealed partial class WorkspaceCoordinator : IWorkspaceRestoreService, IAs
     public Task<IReadOnlyList<SavedLayout>> ListLayoutsAsync(CancellationToken cancellationToken = default) =>
         ActiveDefinition is { } definition ? persistence.ListLayoutsAsync(definition.Session.Workspace.Id, cancellationToken) : Task.FromResult<IReadOnlyList<SavedLayout>>([]);
     public Task<IReadOnlyList<RuntimeWindow>> GetRuntimeWindowsAsync(CancellationToken cancellationToken = default) => runtime.ReadAsync(cancellationToken);
-    public Task SaveSettingsAsync(WorkspaceUserSettings settings, CancellationToken cancellationToken = default) => Serialized(async () =>
+    public Task SaveSettingsAsync(WorkspaceUserSettings settings, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(settings); await persistence.SaveSettingsAsync(settings, cancellationToken).ConfigureAwait(false);
-        Settings = settings; LastError = null; Publish();
-    }, cancellationToken);
+        // Reject at admission as well as execution: a pending caller may hold stale startup defaults.
+        RequireInitialized();
+        return Serialized(async () =>
+        {
+            RequireInitialized(); ArgumentNullException.ThrowIfNull(settings);
+            await persistence.SaveSettingsAsync(settings, cancellationToken).ConfigureAwait(false);
+            Settings = settings; LastError = null; Publish();
+        }, cancellationToken);
+    }
     public Task<WorkspaceIdentity> CreateWorkspaceAsync(string name, CancellationToken cancellationToken = default) => Serialized(async () =>
     {
         RequireInitialized(); await SaveIntentAsync(cancellationToken).ConfigureAwait(false);
