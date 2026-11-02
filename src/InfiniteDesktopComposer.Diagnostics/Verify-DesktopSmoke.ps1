@@ -59,7 +59,7 @@ if ($report.schemaVersion -ne 4 -or $report.desktopSmokeRequested -ne $true) { t
 if ($report.inputStarted -ne $false) { throw 'Desktop smoke must leave global input disabled.' }
 if ($rawReport -match '"title"\s*:') { throw 'Desktop report must not include arbitrary user window titles.' }
 $desktop = $report.desktopSmoke
-foreach ($field in @('Passed', 'StartupHidden', 'ExplicitPinRoute', 'TrayAvailable', 'EditorOpened', 'SettingsOpened', 'WorkspacePanelHosted', 'SettingsRoundTrip', 'CleanShutdown')) {
+foreach ($field in @('Passed', 'StartupHidden', 'ExplicitPinRoute', 'DesktopZoom', 'TrayAvailable', 'EditorOpened', 'SettingsOpened', 'WorkspacePanelHosted', 'SettingsRoundTrip', 'CleanShutdown')) {
     if ($desktop.$field -ne $true) { throw "Missing desktop evidence: $field" }
 }
 if ($desktop.ArbitraryUserWindowsMoved -ne $false) { throw 'Desktop smoke must move only its controlled fixture windows.' }

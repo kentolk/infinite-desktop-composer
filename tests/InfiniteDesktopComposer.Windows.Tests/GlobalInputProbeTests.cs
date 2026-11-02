@@ -248,6 +248,91 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         finally { fixture.ReleaseOwnInputAndRestoreCursor(); }
     }
 
+    [Fact]
+    public async Task OwnedForegroundDesktopClassifierSeamPansWithoutAltAcrossApplicationSurface()
+    {
+        using var fixture = new ProbeWindow();
+        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Desktop input probe"), new(new(100, 200), 1), [])));
+        await using var pump = new ComposerCommandPump(controller);
+        var sink = new ProbeSink(pump);
+        var classificationCalls = 0;
+        // Model a desktop/app boundary inside the owned HWND; never inject into the real shell.
+        await using var source = new WindowsGlobalInputSource(sink, null,
+            pointer => { Interlocked.Increment(ref classificationCalls); return pointer.X < 220; });
+        Assert.True((await source.StartAsync(new GlobalInputOptions(EmergencyHotkey.Default), TestContext.Current.CancellationToken)).Started);
+        try
+        {
+            fixture.InjectBatch([ProbeWindow.Move(200, 170), ProbeWindow.Mouse(0x20),
+                ProbeWindow.Move(250, 200), ProbeWindow.Mouse(0x40)]);
+            await WaitUntil(() => sink.Commands.Any(command => command is EndPan));
+            var begin = Assert.Single(sink.Commands.OfType<BeginPan>());
+            var end = Assert.Single(sink.Commands.OfType<EndPan>());
+            Assert.Equal(begin.GestureId, end.GestureId);
+            Assert.InRange(end.Pointer.X - begin.Pointer.X, 49, 51);
+            Assert.Equal(1, Volatile.Read(ref classificationCalls)); // Never query on Move/Up.
+            Assert.Equal(0, fixture.ForwardedDowns);
+            Assert.Equal(0, fixture.ForwardedUps);
+
+            fixture.InjectBatch([ProbeWindow.Mouse(0x20), ProbeWindow.Move(200, 170), ProbeWindow.Mouse(0x40)]);
+            await WaitUntil(() => fixture.ForwardedUps == 1);
+            Assert.Equal(1, fixture.ForwardedDowns);
+            Assert.Single(sink.Commands.OfType<BeginPan>());
+            Assert.Equal(2, Volatile.Read(ref classificationCalls));
+            output.WriteLine("Owned classifier seam: plain desktop-origin MMB crossed the app boundary and consumed both edges; app-origin MMB crossed the desktop boundary and passed both edges; hit test only on Down.");
+        }
+        finally { fixture.ReleaseOwnInputAndRestoreCursor(); }
+    }
+
+    [Fact]
+    public async Task OwnedForegroundWheelSwallowsOnlyAcceptedNeutralDesktopWheel()
+    {
+        using var fixture = new ProbeWindow();
+        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Desktop wheel input probe"), new(new(0, 0), 1), [])));
+        await using var pump = new ComposerCommandPump(controller);
+        var sink = new ProbeSink(pump);
+        var accepted = new ConcurrentQueue<DesktopWheelInput>();
+        var offers = 0;
+        var classificationCalls = 0;
+        await using var source = new WindowsGlobalInputSource(sink, input =>
+        {
+            Interlocked.Increment(ref offers);
+            if (input.Delta != -240) return false;
+            accepted.Enqueue(input);
+            return true;
+        }, pointer => { Interlocked.Increment(ref classificationCalls); return pointer.X < 220; });
+        Assert.True((await source.StartAsync(new GlobalInputOptions(EmergencyHotkey.Default), TestContext.Current.CancellationToken)).Started);
+        try
+        {
+            fixture.InjectBatch([ProbeWindow.Move(200, 170), ProbeWindow.Wheel(-240), ProbeWindow.Wheel(120)]);
+            await WaitUntil(() => fixture.ForwardedWheels == 1);
+            var wheel = Assert.Single(accepted);
+            Assert.Equal(-240, wheel.Delta);
+            Assert.InRange(wheel.Pointer.X, 199, 201);
+            Assert.InRange(wheel.Pointer.Y, 169, 171);
+            Assert.Equal(2, Volatile.Read(ref offers));
+
+            fixture.InjectBatch([ProbeWindow.Key(0xA2, false), ProbeWindow.Wheel(-240), ProbeWindow.Key(0xA2, true),
+                ProbeWindow.Move(250, 170), ProbeWindow.Wheel(-240)]);
+            await WaitUntil(() => fixture.ForwardedWheels == 3);
+            Assert.Equal(2, Volatile.Read(ref offers));
+            Assert.Equal(3, Volatile.Read(ref classificationCalls)); // Modified wheel never hit-tests.
+            Assert.Empty(sink.Commands);
+            output.WriteLine("Owned classifier seam wheel: accepted neutral desktop -240 swallowed; refused +120, Ctrl-wheel and app-surface wheel reached the next hook; callback received physical coordinates and signed delta.");
+        }
+        finally { fixture.ReleaseOwnInputAndRestoreCursor(); }
+    }
+
+    [Theory]
+    [InlineData("Progman")]
+    [InlineData("WorkerW")]
+    public void OwnedDesktopClassSpoofIsRejectedByNativeHitTestWithoutInput(string desktopClass)
+    {
+        using var fixture = new ProbeWindow(windowClassName: desktopClass, readOnlyHitTest: true);
+        var point = fixture.AssertOwnHitTestSurface();
+        Assert.False(WindowsDesktopSurfaceHitTest.IsDesktopSurface(point));
+        output.WriteLine($"Owned native class={desktopClass} at {point} rejected by actual shell PID; WindowFromPoint/root/own PID verified without foreground activation, hooks or SendInput.");
+    }
+
     private static async Task WaitUntil(Func<bool> condition)
     {
         var deadline = Environment.TickCount64 + 5000;
@@ -279,9 +364,10 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         private readonly Guid activationToken = Guid.NewGuid();
         private readonly string windowTitle;
         private readonly bool forceForegroundRejection;
+        private readonly bool readOnlyHitTest;
         private readonly HashSet<ushort> injectedKeysDown = [];
         private bool injectedMiddleDown;
-        private int down, up, unrelatedMove, forwardedDown, forwardedUp, altReleases, stopRequested;
+        private int down, up, unrelatedMove, forwardedDown, forwardedUp, forwardedWheels, altReleases, stopRequested;
         private static int activeOwnerThreads;
         private uint threadId;
         private nint window;
@@ -294,17 +380,25 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         public int MiddleUps => Volatile.Read(ref up);
         public int ForwardedDowns => Volatile.Read(ref forwardedDown);
         public int ForwardedUps => Volatile.Read(ref forwardedUp);
+        public int ForwardedWheels => Volatile.Read(ref forwardedWheels);
         public int AltReleases => Volatile.Read(ref altReleases);
         public bool TestKeysNeutral => new[] { 0x04, 0xA4, 0x1B }.All(key => (GetAsyncKeyState(key) & 0x8000) == 0);
         public static int ActiveOwnerThreads => Volatile.Read(ref activeOwnerThreads);
 
-        public ProbeWindow(bool forceForegroundRejection = false)
+        public ProbeWindow(bool forceForegroundRejection = false, string? windowClassName = null, bool readOnlyHitTest = false)
         {
             this.forceForegroundRejection = forceForegroundRejection;
+            this.readOnlyHitTest = readOnlyHitTest;
+            if (readOnlyHitTest && forceForegroundRejection)
+                throw new ArgumentException("Foreground rejection applies only to an input fixture.", nameof(forceForegroundRejection));
+            if (windowClassName is not null) className = windowClassName;
             windowTitle = $"IDC owned input probe {activationToken:N}";
-            Assert.True(GetCursorPos(out originalCursor));
-            foreach (var key in new[] { 0x04, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C })
-                Assert.True((GetAsyncKeyState(key) & 0x8000) == 0, "Live probe requires neutral modifiers/MMB; no physical user key is released.");
+            if (!readOnlyHitTest)
+            {
+                Assert.True(GetCursorPos(out originalCursor));
+                foreach (var key in new[] { 0x04, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C })
+                    Assert.True((GetAsyncKeyState(key) & 0x8000) == 0, "Live probe requires neutral modifiers/MMB; no physical user key is released.");
+            }
             procedure = WindowProc;
             observeMouse = ObserveMouse;
             thread = new Thread(Run) { IsBackground = true, Name = "IDC owned input probe" };
@@ -314,6 +408,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
                 thread.Start();
                 if (!ready.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Owned fixture readiness timed out.");
                 if (error is not null) throw new InvalidOperationException("Owned input fixture startup failed.", error);
+                if (readOnlyHitTest) { Assert.True(IsOwnWindow()); return; }
                 if (forceForegroundRejection)
                     throw new InvalidOperationException("Foreground rejection was requested; input probe is unverified.");
                 if (!IsOwnForeground() && !OwnedInputActivationHandoff.TryWait(
@@ -341,13 +436,21 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
                 var wc = new WindowClass { Size = (uint)Marshal.SizeOf<WindowClass>(), Procedure = procedure, Instance = module, ClassName = className };
                 atom = RegisterClassExW(ref wc);
                 if (atom == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
-                window = CreateWindowExW(0, className, windowTitle, 0x00CF0000, 100, 100, 400, 260, 0, 0, module, 0);
+                window = CreateWindowExW(readOnlyHitTest ? 0x08000000u : 0, className, windowTitle, 0x00CF0000, 100, 100, 400, 260, 0, 0, module, 0);
                 if (window == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
-                ShowWindow(window, forceForegroundRejection ? 4 : 5);
-                if (!forceForegroundRejection) foregroundRequestSucceeded = SetForegroundWindow(window);
+                ShowWindow(window, readOnlyHitTest || forceForegroundRejection ? 4 : 5);
+                if (readOnlyHitTest)
+                {
+                    // HWND_TOPMOST, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW.
+                    if (!SetWindowPos(window, -1, 0, 0, 0, 0, 0x53)) throw new Win32Exception(Marshal.GetLastPInvokeError());
+                }
+                else if (!forceForegroundRejection) foregroundRequestSucceeded = SetForegroundWindow(window);
                 foregroundAfterRequest = GetForegroundWindow();
-                observer = SetWindowsHookExW(14, observeMouse, module, 0);
-                if (observer == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+                if (!readOnlyHitTest)
+                {
+                    observer = SetWindowsHookExW(14, observeMouse, module, 0);
+                    if (observer == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+                }
                 ready.Set();
                 while (Volatile.Read(ref stopRequested) == 0 && GetMessageW(out var message, 0, 0, 0) > 0 && message.Id != Stop)
                 { TranslateMessage(ref message); DispatchMessageW(ref message); }
@@ -369,6 +472,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
             {
                 if (wParam == 0x207) Interlocked.Increment(ref forwardedDown);
                 if (wParam == 0x208) Interlocked.Increment(ref forwardedUp);
+                if (wParam == 0x20A) Interlocked.Increment(ref forwardedWheels);
             }
             if (code >= 0 && wParam == 0x200 && Marshal.PtrToStructure<MouseHookData>(lParam).Extra != Tag)
                 Interlocked.Exchange(ref unrelatedMove, 1);
@@ -385,6 +489,28 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         }
 
         public void Flush() => SendMessageW(window, FlushMessage, 0, 0);
+        public ScreenPoint AssertOwnHitTestSurface()
+        {
+            Assert.True(readOnlyHitTest, "Read-only identity proof requires the non-input fixture mode.");
+            Assert.True(IsOwnWindow(), "Owned spoof HWND identity changed.");
+            Assert.True(GetWindowRect(window, out var bounds));
+            Assert.True(bounds.Right > bounds.Left && bounds.Bottom > bounds.Top);
+            var point = new Point { X = (bounds.Left + bounds.Right) / 2, Y = (bounds.Top + bounds.Bottom) / 2 };
+            // Readiness is signaled before the owning message loop starts; allow its no-activate
+            // show/topmost transition to become hit-testable without clicking another window.
+            Assert.True(SpinWait.SpinUntil(() => IsOwnWindow() && WindowFromPoint(point) == window, TimeSpan.FromSeconds(5)),
+                "Owned no-activate fixture did not become the hit-test surface.");
+            var hit = WindowFromPoint(point);
+            Assert.Equal(window, hit);
+            Assert.Equal(window, GetAncestor(hit, 2));
+            Assert.Equal(threadId, GetWindowThreadProcessId(hit, out var ownPid));
+            Assert.Equal((uint)Environment.ProcessId, ownPid);
+            var shell = GetShellWindow();
+            Assert.NotEqual(0, shell);
+            Assert.NotEqual(0u, GetWindowThreadProcessId(shell, out var shellPid));
+            Assert.NotEqual(ownPid, shellPid);
+            return new ScreenPoint(point.X, point.Y);
+        }
         private bool IsOwnForeground() => GetForegroundWindow() == window && IsOwnWindow();
         private bool IsOwnWindow()
         {
@@ -401,6 +527,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
 
         public void InjectBatch(Input[] inputs)
         {
+            Assert.False(readOnlyHitTest, "Read-only hit-test fixtures cannot inject input.");
             Assert.True(IsOwnForeground(), "Foreground ownership changed; aborting injection.");
             foreach (var input in inputs.Where(input => input.Type == 1 && (input.Data.Key.Flags & 2) == 0))
                 Assert.True(injectedKeysDown.Contains(input.Data.Key.Key) || (GetAsyncKeyState(input.Data.Key.Key) & 0x8000) == 0,
@@ -427,6 +554,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
 
         public void ReleaseOwnInputAndRestoreCursor()
         {
+            if (readOnlyHitTest) return;
             var releases = injectedKeysDown.Select(key => Key(key, true)).ToList();
             if (injectedMiddleDown) releases.Insert(0, Mouse(0x40));
             if (releases.Count != 0) SendInput((uint)releases.Count, releases.ToArray(), Marshal.SizeOf<Input>());
@@ -461,6 +589,12 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         }
 
         public static Input Mouse(uint flags) => new() { Data = new InputUnion { Mouse = new MouseInput { Flags = flags, Extra = Tag } } };
+        public static Input Wheel(int delta)
+        {
+            var input = Mouse(0x800);
+            input.Data.Mouse.Data = unchecked((uint)delta);
+            return input;
+        }
         public static Input Key(ushort key, bool up) => new() { Type = 1, Data = new InputUnion { Key = new KeyboardInput { Key = key, Flags = up ? 2u : 0, Extra = Tag } } };
         public static Input Move(int x, int y)
         {
@@ -475,6 +609,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct WindowClass
         { public uint Size, Style; public Procedure Procedure; public int ClassExtra, WindowExtra; public nint Instance, Icon, Cursor, Background; public string? Menu; public string ClassName; public nint SmallIcon; }
         [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
         [StructLayout(LayoutKind.Sequential)] private struct Message { public nint Window; public uint Id; public nuint WParam; public nint LParam; public uint Time; public Point Point; public uint Private; }
         [StructLayout(LayoutKind.Sequential)] private struct MouseHookData { public Point Point; public uint Data, Flags, Time; public nuint Extra; }
         [StructLayout(LayoutKind.Sequential)] public struct Input { public uint Type; public InputUnion Data; }
@@ -493,6 +628,11 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
         [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool ShowWindow(nint window, int command);
         [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetForegroundWindow(nint window);
         [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+        [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint window, out Rect bounds);
+        [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);
+        [DllImport("user32.dll")] private static extern nint GetAncestor(nint window, uint flags);
+        [DllImport("user32.dll")] private static extern nint GetShellWindow();
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint pid);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint window, StringBuilder className, int maximum);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint window, StringBuilder title, int maximum);

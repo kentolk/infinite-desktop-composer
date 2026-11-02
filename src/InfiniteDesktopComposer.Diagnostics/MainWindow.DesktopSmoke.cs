@@ -26,9 +26,10 @@ public partial class MainWindow
         var imageDirectory = Path.GetDirectoryName(_options.ScreenshotPath!)!;
         var imageName = Path.GetFileNameWithoutExtension(_options.ScreenshotPath!);
         var editorImage = Path.Combine(imageDirectory, imageName + "-editor.png");
+        var zoomImage = Path.Combine(imageDirectory, imageName + "-zoom.png");
         var settingsImage = Path.Combine(imageDirectory, imageName + "-settings.png");
         var previewBaseline = WindowsDwmThumbnail.ActiveRegistrationCount;
-        bool startupHidden = false, explicitPin = false, tray = false, editorOpened = false, settingsOpened = false, panel = false, roundtrip = false,
+        bool startupHidden = false, explicitPin = false, desktopZoom = false, tray = false, editorOpened = false, settingsOpened = false, panel = false, roundtrip = false,
             clean = false, ownership = false, moved = false, restored = false;
         int? pendingFinal = null;
         string? error = null;
@@ -114,6 +115,8 @@ public partial class MainWindow
             }
             else explicitPin = false;
 
+            desktopZoom = await RunDesktopZoomSmokeAsync(ready, pinnedId, zoomImage);
+
             beforeSettings = _sessions.Settings;
             var previousDesktop = beforeSettings.Desktop;
             // A disconnected choice proves that presenting a fallback does not erase stored monitor intent.
@@ -149,7 +152,7 @@ public partial class MainWindow
             _overviewWindow?.Close();
             await OverviewIdleAsync();
             hud = await HudSmokeProbe.RunAsync(ReadDesktopTopology);
-            if (!startupHidden || !explicitPin || !tray || !editorOpened || !settingsOpened || !panel || !roundtrip || !hud.Passed)
+            if (!startupHidden || !explicitPin || !desktopZoom || !tray || !editorOpened || !settingsOpened || !panel || !roundtrip || !hud.Passed)
                 throw new InvalidOperationException("Desktop UI, settings persistence, or HUD evidence failed.");
         }
         catch (Exception exception) { RecordFailure(exception); }
@@ -203,10 +206,10 @@ public partial class MainWindow
                 finally { child.Dispose(); }
             }
         }
-        var passed = error is null && startupHidden && explicitPin && tray && editorOpened && settingsOpened && panel && roundtrip && hud?.Passed == true
+        var passed = error is null && startupHidden && explicitPin && desktopZoom && tray && editorOpened && settingsOpened && panel && roundtrip && hud?.Passed == true
             && ownership && moved && restored && clean;
         _desktopSmoke = new(passed, tray, editorOpened, settingsOpened, panel, roundtrip, hud, clean, error,
-            editorImage, settingsImage, ownership, moved && restored, pendingFinal, directory, startupHidden, explicitPin);
+            editorImage, settingsImage, ownership, moved && restored, pendingFinal, directory, startupHidden, explicitPin, desktopZoom, zoomImage);
         ManagementStatusText.Text = passed ? "Desktop smoke: PASS · трей, редактор, настройки, HUD и возврат окон"
             : "Desktop smoke: FAIL · " + (error ?? "cleanup/ownership evidence");
     }
@@ -226,7 +229,7 @@ internal sealed record DesktopSmokeEvidence(bool Passed, bool TrayAvailable, boo
     bool WorkspacePanelHosted, bool SettingsRoundTrip, HudSmokeEvidence? Hud, bool CleanShutdown, string? Error,
     string EditorScreenshotPath, string SettingsScreenshotPath, bool OwnedFixtureIdentityVerified,
     bool OwnedFixtureMovedAndRestored, int? FinalPendingRecoveryCount, string IsolatedDataDirectory,
-    bool StartupHidden, bool ExplicitPinRoute)
+    bool StartupHidden, bool ExplicitPinRoute, bool DesktopZoom, string DesktopZoomScreenshotPath)
 {
     public bool ArbitraryUserWindowsMoved => false;
     public bool WpfLayoutScreenshotOnly => true;

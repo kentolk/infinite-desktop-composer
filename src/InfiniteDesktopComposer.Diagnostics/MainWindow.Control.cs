@@ -33,7 +33,7 @@ public partial class MainWindow
         _controller = new ComposerController(_store);
         _pump = new ComposerCommandPump(_controller, enableAutomaticInertia: !_options.SmokeTest);
         _commandSink = new RecoveryCommandSink(_pump, () => { _sessions?.CancelRestore(); _management?.RequestRecovery(); }, SignalManagedRecovery);
-        _input = new WindowsGlobalInputSource(_commandSink);
+        _input = new WindowsGlobalInputSource(_commandSink, TryQueueDesktopWheel);
         _renderQueue = new SnapshotRenderQueue(
             action => { _ = Dispatcher.BeginInvoke(DispatcherPriority.DataBind, action); }, RenderSnapshot);
         _store.Changed += OnComposerChanged;
@@ -59,6 +59,7 @@ public partial class MainWindow
     private void OnComposerChanged(object? sender, ComposerSnapshot snapshot)
     {
         // Never run view code in the controller/native producer call stack.
+        ObserveDesktopZoomState(snapshot);
         _renderQueue.Publish(snapshot);
         if (snapshot.Mode == ComposerMode.Recovery && _controller.Snapshot.Mode == ComposerMode.Recovery && _management is not null
             && _sessions?.HandlesRecoveryInternally != true && Volatile.Read(ref _recoveryScheduled) == 0 && Volatile.Read(ref _directRecovery) == 0)
@@ -185,6 +186,7 @@ public partial class MainWindow
             try { await startupTask; }
             catch (Exception) { /* The startup path already reports its own failure. */ }
         }
+        await FinishDesktopZoomAsync();
         // Await rather than block the dispatcher: StartAsync/StopAsync may still be completing.
         await _inputLifecycle.WaitAsync();
         try

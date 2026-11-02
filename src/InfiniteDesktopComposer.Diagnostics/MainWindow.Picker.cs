@@ -10,6 +10,7 @@ public partial class MainWindow
     private async Task OpenDesktopEditorAsync()
     {
         if (_closed) return;
+        if (_overviewWindow is { IsVisible: true, IsDesktopNavigation: true }) CancelDesktopZoom();
         if (_overviewWindow is { IsVisible: true }) { _overviewWindow.Activate(); return; }
         if (_management is null || _sessions is null)
             throw new InvalidOperationException("Редактор недоступен. Проверьте хранилище и восстановление в диагностике.");

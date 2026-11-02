@@ -1,5 +1,6 @@
 using System.Windows;
 using InfiniteDesktopComposer.Application.Control;
+using InfiniteDesktopComposer.Application.Coordinates;
 using InfiniteDesktopComposer.Application.Management;
 using InfiniteDesktopComposer.Domain;
 
@@ -12,6 +13,7 @@ public partial class MainWindow
     private async void OnOverviewClick(object sender, RoutedEventArgs e)
     {
         if (_management is null || _closed || _managementBusy) return;
+        if (_overviewWindow is { IsVisible: true, IsDesktopNavigation: true }) CancelDesktopZoom();
         if (_overviewWindow is { IsVisible: true }) { _overviewWindow.Activate(); return; }
         _managementBusy = true; SetManagementControls();
         try
@@ -26,11 +28,12 @@ public partial class MainWindow
         finally { _managementBusy = false; if (!_closed) SetManagementControls(); }
     }
 
-    private OverviewWindow ShowOverview(OverviewOpenResult opened, bool forceFallback = false)
+    private OverviewWindow ShowOverview(OverviewOpenResult opened, bool forceFallback = false, DesktopOverviewOptions? desktop = null, DesktopTopology? topology = null)
     {
-        var editor = new OverviewWindow(_controller, _store, _management!, opened, _options.SmokeTest, forceFallback, ReadDesktopTopology());
+        var editor = new OverviewWindow(_controller, _store, _management!, opened, _options.SmokeTest, forceFallback, topology ?? ReadDesktopTopology(), desktop);
         if (IsVisible) editor.Owner = this;
         _overviewWindow = editor;
+        editor.DesktopViewAccepted += (_, camera) => AcceptDesktopOverview(editor, camera);
         editor.ManageWindowsRequested += (_, _) => { _ = RunDesktopActionAsync(PickDesktopWindowsAsync); };
         editor.SettingsRequested += (_, _) => OpenDesktopSettings();
         editor.PinChangeRequested += (_, request) => { _ = RunDesktopActionAsync(() => ChangeDesktopPinAsync(request)); };
@@ -41,7 +44,7 @@ public partial class MainWindow
             RenderManagement(_management.Snapshot);
             ShowManagementResults(results);
         };
-        editor.Closed += (_, _) => { if (ReferenceEquals(_overviewWindow, editor)) _overviewWindow = null; if (!_closed) SetManagementControls(); };
+        editor.Closed += (_, _) => { if (ReferenceEquals(_overviewWindow, editor)) _overviewWindow = null; if (editor.IsDesktopNavigation) _desktopWheelQueue.Cancel(); if (!_closed) SetManagementControls(); };
         editor.Show();
         return editor;
     }

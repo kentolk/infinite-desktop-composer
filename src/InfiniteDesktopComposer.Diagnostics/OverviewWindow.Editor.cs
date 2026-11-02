@@ -29,7 +29,7 @@ public partial class OverviewWindow
     internal event EventHandler<Guid>? NavigateWindowRequested;
     internal bool HasDraftChanges => CurrentDraft is { } draft && OverviewEditorGeometry.HasChanges(draft);
 
-    private bool CanEdit(WindowPlacement? window) => OverviewEditorGeometry.AllowsEditing(window,
+    private bool CanEdit(WindowPlacement? window) => !IsDesktopNavigation && OverviewEditorGeometry.AllowsEditing(window,
         window is not null && sources.TryGetValue(window.Id, out var source) && source.Outcome == MotionOutcome.Applied, applying);
 
     private static string WindowStateText(WindowPlacement window) => window.PinState is not null ? "Закреплено · только просмотр"

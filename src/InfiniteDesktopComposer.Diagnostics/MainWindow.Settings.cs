@@ -13,6 +13,7 @@ public partial class MainWindow
     private void OpenDesktopSettings(string? section = null)
     {
         if (_closed) return;
+        CancelDesktopZoom();
         if (_sessions?.IsSettingsReady != true)
         {
             DesktopFeedback("Настройки ещё не загружены или хранилище недоступно. Диагностика, Recovery и выход доступны в трее.");

@@ -52,7 +52,7 @@
           <Button x:Name="RestoreManagedButton" Content="Восстановить / повторить" Click="OnRestoreManagedClick" IsEnabled="False" Padding="10,4" />
         </WrapPanel>
         <TextBlock x:Name="ManagementStatusText" Text="Управление выключено; выберите окна явно." TextWrapping="Wrap" Margin="0,5,0,0" />
-        <TextBlock x:Name="ManagementResultsText" TextWrapping="Wrap" MaxHeight="42" Foreground="#ACB4CD" />        <TextBlock Text="Alt + средняя кнопка: перемещение выбранных окон; после отпускания — плавное замедление. «К окну» перемещает камеру к выбранному окну. Recovery восстанавливает исходные позиции; ввод по умолчанию выключен." FontSize="12" Foreground="#ACB4CD" TextWrapping="Wrap" Margin="0,6,0,0" />
+        <TextBlock x:Name="ManagementResultsText" TextWrapping="Wrap" MaxHeight="42" Foreground="#ACB4CD" />        <TextBlock Text="На рабочем столе: СКМ перемещает холст, колесо меняет масштаб обзора. В приложениях: Alt + СКМ. После отпускания — плавное замедление. «К окну» перемещает камеру к выбранному окну. Recovery восстанавливает исходные позиции; ввод по умолчанию выключен." FontSize="12" Foreground="#ACB4CD" TextWrapping="Wrap" Margin="0,6,0,0" />
       </StackPanel>
     </Border>
     <Border Grid.Row="2" Background="#1B1F2D" CornerRadius="7" BorderBrush="#39415B" BorderThickness="1" Padding="1">

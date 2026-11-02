@@ -91,7 +91,7 @@ public partial class MainWindow
         Item("Настройки", () => { OpenDesktopSettings(); return Task.CompletedTask; });
         Item("Пространства и раскладки", () => { OpenDesktopSettings("Spaces"); return Task.CompletedTask; });
         menu.Items.Add(new Forms.ToolStripSeparator());
-        _trayInput = Item("Включить управление · Alt + СКМ", async () => await SetDesktopInputAsync(!_input.IsRunning));
+        _trayInput = Item("Включить управление · СКМ / Alt + СКМ", async () => await SetDesktopInputAsync(!_input.IsRunning));
         Item("Вернуть окна / Recovery", RecoverDesktopAsync);
         Item("Диагностика", () => { ShowDesktopDiagnostics(); return Task.CompletedTask; });
         menu.Items.Add(new Forms.ToolStripSeparator());
@@ -124,7 +124,7 @@ public partial class MainWindow
         if (_tray is null) return;
         var name = _sessions?.ActiveDefinition?.Session.Workspace.Name ?? "Infinite Desktop Composer";
         _tray.Text = (name.Length > 40 ? name[..40] : name) + (_input.IsRunning ? " · управление" : " · пауза");
-        if (_trayInput is not null) _trayInput.Text = _input.IsRunning ? "Приостановить управление" : "Включить управление · Alt + СКМ";
+        if (_trayInput is not null) _trayInput.Text = _input.IsRunning ? "Приостановить управление" : "Включить управление · СКМ / Alt + СКМ";
         if (_trayEditor is not null) _trayEditor.Enabled = !_closed && _management is not null && _sessions is not null;
     }
 
@@ -186,16 +186,16 @@ public partial class MainWindow
         await _inputLifecycle.WaitAsync(_lifetime.Token);
         try
         {
-            if (!enabled) { await _input.StopAsync(); InputStatusText.Text = "Ввод выключен"; }
+            if (!enabled) { CancelDesktopZoom(); await _input.StopAsync(); InputStatusText.Text = "Ввод выключен"; }
             else
             {
                 var result = await _input.StartAsync(new GlobalInputOptions(_sessions!.Settings.Hotkey), _lifetime.Token);
                 if (!result.Started) throw new InvalidOperationException("Ввод не включён: " + result.Message + " · код " + result.NativeError);
-                InputStatusText.Text = "Ввод включён · Alt + СКМ";
+                InputStatusText.Text = "Ввод включён · СКМ на рабочем столе / Alt + СКМ";
             }
         }
         finally { _inputLifecycle.Release(); SetInputControls(); UpdateTray(); }
-        _hud?.ShowStatus(enabled ? "Управление включено · Alt + СКМ" : "Управление приостановлено");
+        _hud?.ShowStatus(enabled ? "Управление включено · СКМ и колесо на рабочем столе" : "Управление приостановлено");
         return InputStatusText.Text;
     }
 

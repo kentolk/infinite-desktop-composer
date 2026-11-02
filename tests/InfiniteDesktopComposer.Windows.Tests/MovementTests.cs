@@ -60,6 +60,11 @@ public sealed class MovementTests(ITestOutputHelper output)
             platform.Record("ShowWindowRequest", new { Command = 9 });
             ShowWindow(handle, 9);
             await Server.Until(() => platform.Observe(original.Identity).Window?.State == SavedWindowState.Normal);
+            // Normal state can be published before Windows finishes its restore-position messages.
+            // Set the external-drag precondition only after that owned native transition settles;
+            // no engine frame runs here, preserving the unsampled-maximize regression.
+            await Server.UntilBoundsSettle(() => platform.Observe(original.Identity).Window is { State: SavedWindowState.Normal } normal
+                ? normal.ScreenBounds : null);
             var restored = new PixelRect(420, 240, 1020, 640);
             platform.Record("ExternalSetWindowPosRequest", restored);
             Assert.True(SetWindowPos(handle, 0, restored.Left, restored.Top, (int)restored.Width, (int)restored.Height, 0x14));
@@ -475,6 +480,19 @@ public sealed class MovementTests(ITestOutputHelper output)
         }
         internal static async Task Until(Func<bool> condition)
         { var watch = Stopwatch.StartNew(); while (!condition() && watch.Elapsed < TimeSpan.FromSeconds(15)) await Task.Delay(50); Assert.True(condition(), "Owned fixture timed out."); }
+        internal static async Task UntilBoundsSettle(Func<PixelRect?> read)
+        {
+            var deadline = Stopwatch.StartNew(); var unchanged = Stopwatch.StartNew();
+            PixelRect? previous = null;
+            while (deadline.Elapsed < TimeSpan.FromSeconds(15))
+            {
+                var current = read();
+                if (current is null || current != previous) { previous = current; unchanged.Restart(); }
+                else if (unchanged.Elapsed >= TimeSpan.FromMilliseconds(300)) return;
+                await Task.Delay(25, TestContext.Current.CancellationToken);
+            }
+            Assert.Fail("Owned restore bounds did not settle before the external-drag precondition.");
+        }
         public async ValueTask DisposeAsync()
         {
             if (!Process.HasExited && Process.StartTime.ToUniversalTime() == StartTime)

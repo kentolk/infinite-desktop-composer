@@ -147,6 +147,14 @@ public sealed class ComposerController : IDisposable
                     replaceOperation = true;
                     cancellation = InputCancelReason.NewOperation;
                     break;
+                case NavigateCanvasCamera navigate:
+                    if (before.Version != navigate.ExpectedVersion || session.Workspace.Id != navigate.WorkspaceId ||
+                        before.Mode != ComposerMode.Normal || navigate.TargetCamera is null || navigate.TargetCamera.Zoom != 1)
+                        return Reject("Stale or unavailable canvas navigation target.", before);
+                    session = session.WithCamera(navigate.TargetCamera);
+                    replaceOperation = true;
+                    cancellation = InputCancelReason.NewOperation;
+                    break;
                 case BeginInertia begin:
                     if (before.Mode is ComposerMode.Overview or ComposerMode.Recovery)
                         return Reject("Inertia is blocked in the current mode.", before);
@@ -239,7 +247,7 @@ public sealed class ComposerController : IDisposable
                 if (newOperation is { } created) usedOperationIds.Add(created);
                 if (session.Mode != ComposerMode.Panning) { panPointer = null; panCamera = null; velocityTracker.Reset(); }
             }
-            var invalidateExternalQueue = !fromPump && command is CancelInput or RequestRecovery or SwitchWorkspace or BeginPan or BeginInertia or EnterOverview or UpdateInertiaSettings;
+            var invalidateExternalQueue = !fromPump && command is CancelInput or RequestRecovery or SwitchWorkspace or BeginPan or BeginInertia or EnterOverview or UpdateInertiaSettings or NavigateCanvasCamera;
             published = new(before.Version + 1, session, draft, id, cancellation,
                 before.InputRevision + (replaceOperation ? 1 : 0), before.InputQueueEpoch + (invalidateExternalQueue ? 1 : 0));
             store.Commit(published);

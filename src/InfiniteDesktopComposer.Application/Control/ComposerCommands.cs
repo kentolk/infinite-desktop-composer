@@ -12,6 +12,7 @@ public sealed record EndInertia(Guid OperationId) : ComposerCommand;
 public sealed record TickInertia(Guid OperationId, double TimestampMilliseconds) : ComposerCommand;
 public sealed record UpdateInertiaSettings(InertiaSettings Settings) : ComposerCommand;
 public sealed record NavigateCamera(long ExpectedVersion, Guid WorkspaceId, Guid WindowId, CameraState TargetCamera) : ComposerCommand;
+public sealed record NavigateCanvasCamera(long ExpectedVersion, Guid WorkspaceId, CameraState TargetCamera) : ComposerCommand;
 public sealed record EnterOverview(long? ExpectedVersion = null, long? ExpectedInputRevision = null) : ComposerCommand;
 public sealed record EditOverviewBounds(Guid DraftId, Guid WindowId, VirtualRect Bounds) : ComposerCommand;
 public sealed record BeginOverviewApply(Guid DraftId, long ExpectedVersion) : ComposerCommand;

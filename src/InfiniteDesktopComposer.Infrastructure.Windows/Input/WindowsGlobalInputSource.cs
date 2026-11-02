@@ -7,8 +7,27 @@ using InfiniteDesktopComposer.Domain;
 namespace InfiniteDesktopComposer.Infrastructure.Windows.Input;
 
 /// <summary>Opt-in hooks on one message-loop thread. No window movement or synthetic input.</summary>
-public sealed class WindowsGlobalInputSource(IComposerCommandSink sink) : IGlobalInputSource
+public sealed class WindowsGlobalInputSource : IGlobalInputSource
 {
+    private readonly IComposerCommandSink sink;
+    private readonly Func<DesktopWheelInput, bool>? tryDesktopWheel;
+    private readonly Func<ScreenPoint, bool> isDesktopSurface;
+
+    public WindowsGlobalInputSource(IComposerCommandSink sink, Func<DesktopWheelInput, bool>? tryDesktopWheel = null)
+        : this(sink, tryDesktopWheel, WindowsDesktopSurfaceHitTest.IsDesktopSurface) { }
+
+    internal WindowsGlobalInputSource(IComposerCommandSink sink, Func<DesktopWheelInput, bool>? tryDesktopWheel,
+        Func<ScreenPoint, bool> isDesktopSurface)
+    {
+        this.sink = sink ?? throw new ArgumentNullException(nameof(sink));
+        this.tryDesktopWheel = tryDesktopWheel;
+        this.isDesktopSurface = isDesktopSurface ?? throw new ArgumentNullException(nameof(isDesktopSurface));
+    }
+
+    internal static bool TryRouteDesktopWheel(PointerGestureRouter router, ScreenPoint pointer, int delta,
+        Func<ScreenPoint, bool> isDesktopSurface, Func<DesktopWheelInput, bool>? tryDesktopWheel)
+        => delta != 0 && tryDesktopWheel is not null && router.CanUseDesktopWheel && isDesktopSurface(pointer)
+            && tryDesktopWheel(new DesktopWheelInput(pointer, delta));
     private readonly SemaphoreSlim lifecycle = new(1, 1);
     private Run? current;
     private int running;
@@ -192,8 +211,16 @@ public sealed class WindowsGlobalInputSource(IComposerCommandSink sink) : IGloba
             {
                 if (Volatile.Read(ref stopRequested) != 0 && !draining) { draining = true; router.Disable(); }
                 var data = Marshal.PtrToStructure<Native.MouseData>(lParam);
+                var pointer = new ScreenPoint(data.Point.X, data.Point.Y);
+                if (wParam == 0x020A) // WM_MOUSEWHEEL: callback only enqueues bounded host work.
+                {
+                    var delta = unchecked((short)(data.Mouse >> 16));
+                    if (TryRouteDesktopWheel(router, pointer, delta, owner.isDesktopSurface, owner.tryDesktopWheel)) return 1;
+                    return Native.CallNextHookEx(0, code, wParam, lParam);
+                }
                 var capturedAt = NativeInputTimestamp.Expand(data.Time, Environment.TickCount64);
-                var swallow = router.HandlePointer(kind, new ScreenPoint(data.Point.X, data.Point.Y), capturedAt);
+                var desktop = kind == PointerInputKind.MiddleDown && !draining && owner.isDesktopSurface(pointer);
+                var swallow = router.HandlePointer(kind, pointer, capturedAt, desktop);
                 if (draining && !router.OwnsMiddleSequence) Native.PostThreadMessageW(threadId, StopMessage, 0, 0);
                 if (swallow) return 1;
             }

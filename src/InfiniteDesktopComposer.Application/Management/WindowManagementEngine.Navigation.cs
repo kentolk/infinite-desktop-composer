@@ -6,6 +6,43 @@ namespace InfiniteDesktopComposer.Application.Management;
 
 public sealed partial class WindowManagementEngine
 {
+    /// <summary>Accepts a normal 1:1 camera without changing desired window geometry or recovery before-images.</summary>
+    public async Task<MotionResult> NavigateCanvasAsync(Guid workspaceId, CameraState target, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (target is null || target.Zoom != 1)
+            return new(Guid.Empty, MotionOutcome.Unrepresentable, "Canvas navigation requires a normal 1:1 camera.");
+        var before = controller.Snapshot;
+        if (!CanManage(before)) return new(Guid.Empty, MotionOutcome.Blocked, "Management blocks canvas navigation.");
+        if (before.Session.Workspace.Id != workspaceId)
+            return new(Guid.Empty, MotionOutcome.Cancelled, "The canvas workspace is no longer active.");
+        var requestedEpoch = Volatile.Read(ref epoch);
+        var requested = controller.Dispatch(new CancelInput(InputCancelReason.NewOperation));
+        if (!requested.Applied) return new(Guid.Empty, MotionOutcome.Cancelled, requested.RejectionReason);
+        var revision = requested.Snapshot.InputRevision;
+        await mutation.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var live = controller.Snapshot;
+                if (Volatile.Read(ref recovery) != 0 || live.Mode == ComposerMode.Recovery)
+                    return new(Guid.Empty, MotionOutcome.Blocked, "Recovery blocks canvas navigation.");
+                if (live.Session.Workspace.Id != workspaceId || live.InputRevision != revision || requestedEpoch != Volatile.Read(ref epoch))
+                    return new(Guid.Empty, MotionOutcome.Cancelled, "Canvas navigation was superseded by newer input or workspace state.");
+                if (!CanManage(live)) return new(Guid.Empty, MotionOutcome.Blocked);
+                if (live.Mode != ComposerMode.Normal)
+                    return new(Guid.Empty, MotionOutcome.Cancelled, "A newer operation replaced canvas navigation.");
+                // The controller checks this exact version atomically; a newer gesture cannot be replaced after gate admission.
+                if (!controller.Dispatch(new NavigateCanvasCamera(live.Version, workspaceId, target)).Applied) continue;
+                var accepted = new MotionResult(Guid.Empty, MotionOutcome.Applied, "Canvas camera target accepted.");
+                Publish(CurrentState(), [accepted]); return accepted;
+            }
+        }
+        finally { mutation.Release(); }
+    }
+
     /// <summary>Centers desired world geometry without restoring/activating the native target.</summary>
     public async Task<MotionResult> NavigateToAsync(Guid windowId, CancellationToken cancellationToken = default)
     {

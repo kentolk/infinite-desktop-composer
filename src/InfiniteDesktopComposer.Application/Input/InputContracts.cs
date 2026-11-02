@@ -24,6 +24,7 @@ public sealed record EmergencyHotkey
 }
 
 public sealed record GlobalInputOptions(EmergencyHotkey EmergencyHotkey);
+public sealed record DesktopWheelInput(ScreenPoint Pointer, int Delta);
 public sealed record InputStartResult(bool Started, int? NativeError = null, string? Message = null);
 
 public interface IGlobalInputSource : IAsyncDisposable
@@ -39,9 +40,10 @@ public enum PointerInputKind { Move, MiddleDown, MiddleUp, Other }
 public sealed class PointerGestureRouter(IComposerCommandSink sink)
 {
     private int pressed;
-    private bool middleDown, waitingForNeutral, enabled;
+    private bool middleDown, waitingForNeutral, enabled, desktopOrigin;
     private Guid? activeGesture;
     public bool OwnsMiddleSequence { get; private set; }
+    public bool CanUseDesktopWheel => enabled && !waitingForNeutral && pressed == 0 && !middleDown && activeGesture is null;
 
     public void Initialize(IReadOnlyCollection<uint> pressedModifierKeys, bool middleInitiallyDown)
     {
@@ -53,6 +55,7 @@ public sealed class PointerGestureRouter(IComposerCommandSink sink)
         enabled = true;
         OwnsMiddleSequence = false;
         activeGesture = null;
+        desktopOrigin = false;
     }
 
     public void HandleKey(uint virtualKey, bool isDown)
@@ -61,14 +64,14 @@ public sealed class PointerGestureRouter(IComposerCommandSink sink)
         if (bit != 0)
         {
             pressed = isDown ? pressed | bit : pressed & ~bit;
-            if (activeGesture is not null && (pressed & 3) == 0) Cancel(InputCancelReason.ModifierReleased);
+            if (activeGesture is not null && !desktopOrigin && (pressed & 3) == 0) Cancel(InputCancelReason.ModifierReleased);
             else if (activeGesture is not null && (pressed & ~3) != 0) Cancel(InputCancelReason.AdditionalModifier);
             ObserveNeutral();
         }
         else if (virtualKey == 0x1B && isDown) Cancel(InputCancelReason.Escape);
     }
 
-    public bool HandlePointer(PointerInputKind kind, ScreenPoint point, double? timestampMilliseconds = null)
+    public bool HandlePointer(PointerInputKind kind, ScreenPoint point, double? timestampMilliseconds = null, bool isDesktopSurface = false)
     {
         ArgumentNullException.ThrowIfNull(point);
         switch (kind)
@@ -76,10 +79,11 @@ public sealed class PointerGestureRouter(IComposerCommandSink sink)
             case PointerInputKind.MiddleDown:
                 if (middleDown) return OwnsMiddleSequence;
                 middleDown = true;
-                if (!enabled || waitingForNeutral || (pressed & 3) == 0 || (pressed & ~3) != 0) return false;
+                if (!enabled || waitingForNeutral || (!isDesktopSurface && (pressed & 3) == 0) || (pressed & ~3) != 0) return false;
                 var gesture = Guid.NewGuid();
                 if (!sink.TryPost(new BeginPan(gesture, point, timestampMilliseconds))) return false;
                 activeGesture = gesture;
+                desktopOrigin = isDesktopSurface;
                 OwnsMiddleSequence = true;
                 return true;
             case PointerInputKind.MiddleUp:

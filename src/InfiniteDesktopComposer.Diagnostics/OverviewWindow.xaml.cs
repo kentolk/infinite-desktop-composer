@@ -31,14 +31,18 @@ public partial class OverviewWindow : Window
     private Interaction? interaction;
 
     internal OverviewWindow(ComposerController controller, ComposerStateStore store, WindowManagementEngine management,
-        OverviewOpenResult opened, bool redactTitles = false, bool forceFallback = false, DesktopTopology? topology = null)
+        OverviewOpenResult opened, bool redactTitles = false, bool forceFallback = false, DesktopTopology? topology = null,
+        DesktopOverviewOptions? desktop = null)
     {
         if (!opened.Applied || opened.DraftId is null) throw new ArgumentException("An admitted draft is required.", nameof(opened));
         this.controller = controller; this.store = store; this.management = management;
         draftId = opened.DraftId.Value;
         sources = opened.Sources.ToDictionary(source => source.WindowId);
         this.redactTitles = redactTitles; this.forceFallback = forceFallback; this.topology = topology;
+        this.desktop = desktop;
+        desktopNavigation = desktop is null ? null : new(desktop.Bounds, desktop.SourceCamera);
         InitializeComponent();
+        if (desktop is not null) ConfigureDesktopSurface();
         store.Changed += OnSnapshotChanged;
         previewTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(120), DispatcherPriority.Background,
             (_, _) => UpdatePreviews(), Dispatcher);
@@ -55,8 +59,22 @@ public partial class OverviewWindow : Window
 
     private void OnOverviewLoaded(object sender, RoutedEventArgs e)
     {
+        if (CurrentDraft is null) { closeWithoutCancel = true; Close(); return; }
+        if (desktopCloseQueued) { CancelOverview(); return; }
         initialized = true;
-        FitView();
+        if (IsDesktopNavigation)
+        {
+            try { LoadDesktopSurface(); }
+            catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
+            {
+                // Loaded runs on the Dispatcher after Show's synchronous boundary.
+                // A lost native surface/topology cancels only this temporary view.
+                CancelOverview();
+                return;
+            }
+        }
+        else FitView();
+        if (closed) return;
         previewTimer.Start();
         Focus();
     }
@@ -84,12 +102,12 @@ public partial class OverviewWindow : Window
     internal bool EditCard(Guid id, double dx, double dy, OverviewResizeEdges edges, bool snap)
     {
         var initial = CurrentDraft?.Layout.Windows.SingleOrDefault(window => window.Id == id)?.Bounds;
-        return initial is not null && EditCardFrom(initial, id, dx, dy, edges, snap);
+        return !IsDesktopNavigation && initial is not null && EditCardFrom(initial, id, dx, dy, edges, snap);
     }
 
     private bool EditCardFrom(VirtualRect initial, Guid id, double dx, double dy, OverviewResizeEdges edges, bool snap)
     {
-        if (applying || CurrentDraft is null || !OverviewGeometry.TryEdit(initial, dx, dy, edges, snap, out var target)) return false;
+        if (IsDesktopNavigation || applying || CurrentDraft is null || !OverviewGeometry.TryEdit(initial, dx, dy, edges, snap, out var target)) return false;
         var result = controller.Dispatch(new EditOverviewBounds(draftId, id, target!));
         if (!result.Applied) OverviewStatusText.Text = result.RejectionReason ?? "Изменение недоступно.";
         else
@@ -102,7 +120,7 @@ public partial class OverviewWindow : Window
 
     internal void FitView()
     {
-        if (!initialized || CurrentDraft is not { } draft || !TryViewport(out var viewport)) return;
+        if (IsDesktopNavigation || !initialized || CurrentDraft is not { } draft || !TryViewport(out var viewport)) return;
         if (OverviewEditorGeometry.TryFit(OverviewEditorGeometry.Scene(draft.Layout.Windows, draft.Source.Camera, topology), viewport!, draft.Source.Camera, out var fit)) view = fit!;
         RenderCards();
     }
@@ -127,6 +145,7 @@ public partial class OverviewWindow : Window
         if (!initialized || closed || CurrentDraft is not { } draft) return;
         WorkspaceText.Text = draft.Layout.Workspace.Name;
         ZoomText.Text = $"{view.Zoom * 100:0.#}%";
+        if (IsDesktopNavigation) DesktopZoomText.Text = $"{view.Zoom * 100:0.#}% · Колесо — масштаб · СКМ — перемещение · Esc — отмена";
         RenderWorldGrid();
         RenderMonitorFrames(draft);
         var chosen = draft.Layout.Windows.SingleOrDefault(window => window.Id == selectedId);
@@ -144,8 +163,10 @@ public partial class OverviewWindow : Window
                 OverviewCanvas.Children.Add(card.Frame);
             }
             ScreenRect? projected = null;
-            var displayable = OverviewGeometry.TryDisplayBounds(placement, draft.Source.Camera, out var world)
-                && CoordinateTransform.TryWorldRectToScreen(world!, view, new(0, 0), out projected);
+            var displayable = IsDesktopNavigation
+                ? DesktopOverviewGeometry.TryProject(placement, desktop!.Bounds, view, out projected)
+                : OverviewGeometry.TryDisplayBounds(placement, draft.Source.Camera, out var world)
+                    && CoordinateTransform.TryWorldRectToScreen(world!, view, new(0, 0), out projected);
             if (!displayable || projected is null)
             { card.Frame.Visibility = Visibility.Collapsed; continue; }
             card.Frame.Visibility = Visibility.Visible;
@@ -154,22 +175,23 @@ public partial class OverviewWindow : Window
             Canvas.SetLeft(card.Frame, left); Canvas.SetTop(card.Frame, top);
             card.Frame.Width = width; card.Frame.Height = height;
             card.PhysicalCard = projected;
-            card.Editable = placement.PinState is null && placement.State == SavedWindowState.Normal
+            card.Editable = !IsDesktopNavigation && placement.PinState is null && placement.State == SavedWindowState.Normal
                 && sources.TryGetValue(placement.Id, out var source) && source.Outcome == MotionOutcome.Applied;
             var selected = selectedId == placement.Id;
             card.Frame.BorderBrush = Brush(selected ? "#A6ADFF" : "#39415B");
             card.Frame.BorderThickness = new Thickness(selected ? 2 : 1);
-            Panel.SetZIndex(card.Frame, selected ? 2 : 1);
+            Panel.SetZIndex(card.Frame, IsDesktopNavigation && placement.PinState is not null ? 3 : selected ? 2 : 1);
             card.Header.Text = $"{(placement.PinState is not null ? "● Закреплено · " : "")}{card.Label}";
             card.Frame.ToolTip = $"{card.Label} · ({placement.Bounds.Position.X:0.#}, {placement.Bounds.Position.Y:0.#}) · {placement.State}";
             card.Fallback.Text = placement.PinState is not null ? "Закреплено\nТолько просмотр"
                 : placement.State != SavedWindowState.Normal ? $"{(placement.State == SavedWindowState.Minimized ? "Свёрнуто" : "Развёрнуто")}\nТолько просмотр"
+                : IsDesktopNavigation ? "Резервная карточка\nДвойной щелчок — перейти"
                 : !card.Editable ? "Окно недоступно\nРезервная карточка" : "Резервная карточка\nПеретащите для изменения";
             foreach (var handle in card.Handles) handle.Visibility = selected && card.Editable && !applying ? Visibility.Visible : Visibility.Collapsed;
             PositionHandles(card, width, height);
         }
-        ApplyOverviewButton.IsEnabled = !applying && HasDraftChanges;
-        RenderEditor(draft);
+        ApplyOverviewButton.IsEnabled = !IsDesktopNavigation && !applying && HasDraftChanges;
+        if (!IsDesktopNavigation) RenderEditor(draft);
         UpdateLayout();
         UpdatePreviews();
     }
@@ -202,6 +224,12 @@ public partial class OverviewWindow : Window
         frame.MouseLeftButtonDown += (_, e) =>
         {
             if (e.OriginalSource is Thumb) return;
+            if (IsDesktopNavigation)
+            {
+                if (e.ClickCount == 2) NavigateDesktopCard(card.Id);
+                e.Handled = true;
+                return;
+            }
             SelectCard(card.Id);
             if (card.Editable && !applying) { BeginCardInteraction(card, OverviewResizeEdges.None); OverviewCanvas.CaptureMouse(); }
             e.Handled = true;
@@ -252,18 +280,18 @@ public partial class OverviewWindow : Window
 
     private void BeginCardInteraction(CardView card, OverviewResizeEdges edges)
     {
-        if (applying || !card.Editable || CurrentDraft?.Layout.Windows.SingleOrDefault(window => window.Id == card.Id) is not { } placement) return;
+        if (IsDesktopNavigation || applying || !card.Editable || CurrentDraft?.Layout.Windows.SingleOrDefault(window => window.Id == card.Id) is not { } placement) return;
         selectedId = card.Id;
         interaction = new(card.Id, placement.Bounds, PhysicalPointer(Mouse.GetPosition(OverviewCanvas)), edges, view);
     }
     private void OnCanvasMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (applying || e.OriginalSource != OverviewCanvas) return;
+        if (IsDesktopNavigation || applying || e.OriginalSource != OverviewCanvas) return;
         selectedId = null;
         interaction = new(null, null, PhysicalPointer(e.GetPosition(OverviewCanvas)), OverviewResizeEdges.None, view);
         OverviewCanvas.CaptureMouse(); RenderCards(); e.Handled = true;
     }
-    private void OnCanvasMouseMove(object sender, MouseEventArgs e) { if (e.LeftButton == MouseButtonState.Pressed) UpdateInteraction(e.GetPosition(OverviewCanvas)); }
+    private void OnCanvasMouseMove(object sender, MouseEventArgs e) { if (!IsDesktopNavigation && e.LeftButton == MouseButtonState.Pressed) UpdateInteraction(e.GetPosition(OverviewCanvas)); }
     private void UpdateInteraction(Point point)
     {
         if (interaction is not { } current || applying) return;
@@ -279,12 +307,22 @@ public partial class OverviewWindow : Window
             view = new(new(x, y), current.View.Zoom); RenderCards();
         }
     }
-    private void OnCanvasMouseUp(object sender, MouseButtonEventArgs e) { UpdateInteraction(e.GetPosition(OverviewCanvas)); interaction = null; OverviewCanvas.ReleaseMouseCapture(); }
+    private void OnCanvasMouseUp(object sender, MouseButtonEventArgs e) { if (IsDesktopNavigation) return; UpdateInteraction(e.GetPosition(OverviewCanvas)); interaction = null; OverviewCanvas.ReleaseMouseCapture(); }
     private void OnCanvasLostCapture(object sender, MouseEventArgs e) => interaction = null;
-    private void OnCanvasMouseWheel(object sender, MouseWheelEventArgs e) { if (interaction is null) ZoomAt(e.GetPosition(OverviewCanvas), e.Delta > 0 ? 1.2 : 1 / 1.2); e.Handled = true; }
+    private void OnCanvasMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (IsDesktopNavigation)
+        {
+            if (Keyboard.Modifiers != ModifierKeys.None) return;
+            var physical = OverviewCanvas.PointToScreen(e.GetPosition(OverviewCanvas));
+            ApplyDesktopWheel(new(physical.X, physical.Y), e.Delta);
+        }
+        else if (interaction is null) ZoomAt(e.GetPosition(OverviewCanvas), e.Delta > 0 ? 1.2 : 1 / 1.2);
+        e.Handled = true;
+    }
     private void ZoomAt(Point point, double factor)
     {
-        if (applying || interaction is not null) return;
+        if (IsDesktopNavigation || applying || interaction is not null) return;
         var pointer = PhysicalPointer(point); var zoom = Math.Clamp(view.Zoom * factor, 0.02, 2);
         if (!CoordinateTransform.TryScreenToWorld(pointer, view, new(0, 0), out var anchor)) return;
         var x = anchor!.X - pointer.X / zoom; var y = anchor.Y - pointer.Y / zoom;
@@ -298,7 +336,7 @@ public partial class OverviewWindow : Window
 
     internal async Task<IReadOnlyList<MotionResult>> ApplyAsync()
     {
-        if (applying || CurrentDraft is null) return [];
+        if (IsDesktopNavigation || applying || CurrentDraft is null) return [];
         applying = true; interaction = null; OverviewCanvas.ReleaseMouseCapture(); RenderCards();
         try
         {
@@ -314,6 +352,7 @@ public partial class OverviewWindow : Window
     { try { await ApplyAsync(); } catch (Exception) { /* The error remains visible; a failed apply never looks successful. */ } }
     internal void CancelOverview()
     {
+        desktopNavigation?.Cancel();
         if (CurrentDraft is not null) controller.Dispatch(new CancelInput(InputCancelReason.Escape));
         closeWithoutCancel = true; Close();
     }
@@ -327,6 +366,7 @@ public partial class OverviewWindow : Window
     {
         if (closed) return;
         closed = true; previewTimer.Stop(); store.Changed -= OnSnapshotChanged;
+        ReleaseDesktopSurface();
         foreach (var card in cards.Values) card.Dispose();
     }
 

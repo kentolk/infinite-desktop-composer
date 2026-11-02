@@ -7,6 +7,124 @@ namespace InfiniteDesktopComposer.Tests;
 public sealed class InputTests
 {
     [Fact]
+    public void PlainDesktopPanContinuesAcrossApplicationSurface()
+    {
+        var sink = new RecordingSink();
+        var router = Ready(sink);
+        Assert.True(router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(-100, 20), 10, isDesktopSurface: true));
+        Assert.False(router.HandlePointer(PointerInputKind.Move, new ScreenPoint(30, 40), 20));
+        Assert.True(router.HandlePointer(PointerInputKind.MiddleUp, new ScreenPoint(50, 60), 30));
+        var begin = Assert.IsType<BeginPan>(sink.Commands[0]);
+        Assert.Equal(begin.GestureId, Assert.IsType<MovePan>(sink.Commands[1]).GestureId);
+        var end = Assert.IsType<EndPan>(sink.Commands[2]);
+        Assert.Equal(begin.GestureId, end.GestureId);
+        Assert.Equal(new ScreenPoint(50, 60), end.Pointer);
+    }
+
+    [Fact]
+    public void OrdinaryAppMiddleCannotBeClaimedByCrossingOntoDesktop()
+    {
+        var sink = new RecordingSink();
+        var router = Ready(sink);
+        Assert.False(router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(0, 0)));
+        Assert.False(router.HandlePointer(PointerInputKind.Move, new ScreenPoint(5, 5), isDesktopSurface: true));
+        Assert.False(router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(5, 5), isDesktopSurface: true));
+        Assert.False(router.HandlePointer(PointerInputKind.MiddleUp, new ScreenPoint(5, 5), isDesktopSurface: true));
+        Assert.Empty(sink.Commands);
+    }
+
+    [Theory]
+    [InlineData(0xA2u)] [InlineData(0xA3u)] [InlineData(0xA0u)] [InlineData(0xA1u)]
+    [InlineData(0x5Bu)] [InlineData(0x5Cu)]
+    public void DesktopPanRejectsAndCancelsAdditionalModifiers(uint modifier)
+    {
+        var sink = new RecordingSink();
+        var router = Ready(sink);
+        router.HandleKey(modifier, true);
+        Assert.False(router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(0, 0), isDesktopSurface: true));
+        Assert.False(router.HandlePointer(PointerInputKind.MiddleUp, new ScreenPoint(0, 0)));
+        router.HandleKey(modifier, false);
+        Assert.True(router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(0, 0), isDesktopSurface: true));
+        router.HandleKey(modifier, true);
+        Assert.Equal(InputCancelReason.AdditionalModifier, Assert.Single(sink.Cancellations));
+        Assert.True(router.HandlePointer(PointerInputKind.MiddleUp, new ScreenPoint(0, 0)));
+        Assert.DoesNotContain(sink.Commands, command => command is EndPan);
+    }
+
+    [Fact]
+    public void DesktopOriginDoesNotRequireAltToRemainHeld()
+    {
+        var sink = new RecordingSink();
+        var router = Ready(sink);
+        router.HandleKey(0xA4, true);
+        Assert.True(router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(0, 0), isDesktopSurface: true));
+        router.HandleKey(0xA4, false);
+        Assert.Empty(sink.Cancellations);
+        Assert.True(router.HandlePointer(PointerInputKind.MiddleUp, new ScreenPoint(10, 0)));
+        Assert.IsType<EndPan>(sink.Commands[1]);
+    }
+
+    [Theory]
+    [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)]
+    public void DesktopCancellationRecoveryEscapeAndDisableRetainClaimedUp(int action)
+    {
+        var sink = new RecordingSink();
+        var router = Ready(sink);
+        Assert.True(router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(0, 0), isDesktopSurface: true));
+        if (action == 0) router.Cancel(InputCancelReason.CaptureLost);
+        if (action == 1) router.Recovery();
+        if (action == 2) router.HandleKey(0x1B, true);
+        if (action == 3) router.Disable();
+        Assert.True(router.OwnsMiddleSequence);
+        Assert.True(router.HandlePointer(PointerInputKind.MiddleUp, new ScreenPoint(0, 0)));
+        Assert.DoesNotContain(sink.Commands, command => command is EndPan);
+    }
+
+    [Fact]
+    public void DesktopStartupAndDisabledInputRequireFreshEnabledNeutralPress()
+    {
+        var sink = new RecordingSink();
+        var router = new PointerGestureRouter(sink);
+        router.Initialize([0xA4], true);
+        Assert.False(router.HandlePointer(PointerInputKind.MiddleUp, new ScreenPoint(0, 0)));
+        Assert.False(router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(0, 0), isDesktopSurface: true));
+        router.HandleKey(0xA4, false);
+        router.HandlePointer(PointerInputKind.MiddleUp, new ScreenPoint(0, 0));
+        Assert.True(router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(0, 0), isDesktopSurface: true));
+        router.HandlePointer(PointerInputKind.MiddleUp, new ScreenPoint(0, 0));
+        router.Disable();
+        Assert.False(router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(0, 0), isDesktopSurface: true));
+    }
+
+    [Fact]
+    public void DesktopWheelEligibilityRequiresEnabledNeutralInputAndNoHeldMiddle()
+    {
+        var router = new PointerGestureRouter(new RecordingSink());
+        Assert.False(router.CanUseDesktopWheel);
+        router.Initialize([], false);
+        Assert.True(router.CanUseDesktopWheel);
+        foreach (var key in new uint[] { 0xA4, 0xA5, 0xA2, 0xA3, 0xA0, 0xA1, 0x5B, 0x5C })
+        {
+            router.HandleKey(key, true);
+            Assert.False(router.CanUseDesktopWheel);
+            router.HandleKey(key, false);
+            Assert.True(router.CanUseDesktopWheel);
+        }
+        router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(0, 0));
+        Assert.False(router.CanUseDesktopWheel);
+        router.HandlePointer(PointerInputKind.MiddleUp, new ScreenPoint(0, 0));
+        Assert.True(router.CanUseDesktopWheel);
+        router.HandlePointer(PointerInputKind.MiddleDown, new ScreenPoint(0, 0), isDesktopSurface: true);
+        Assert.False(router.CanUseDesktopWheel);
+        router.Cancel(InputCancelReason.CaptureLost);
+        Assert.False(router.CanUseDesktopWheel);
+        router.HandlePointer(PointerInputKind.MiddleUp, new ScreenPoint(0, 0));
+        Assert.True(router.CanUseDesktopWheel);
+        router.Disable();
+        Assert.False(router.CanUseDesktopWheel);
+    }
+
+    [Fact]
     public void AltReleaseCancelsPanButStillConsumesMatchingMiddleUp()
     {
         var sink = new RecordingSink();
