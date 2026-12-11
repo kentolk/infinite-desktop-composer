@@ -8,6 +8,8 @@ public sealed class ComposerController : IDisposable
 {
     private readonly ComposerStateStore store;
     private readonly object gate = new();
+    private const int RetainedOperationIdCount = 256;
+    private readonly Queue<Guid> operationIdHistory = new();
     private readonly HashSet<Guid> usedOperationIds = [];
     private CancellationTokenSource? operation;
     private ScreenPoint? panPointer;
@@ -244,7 +246,7 @@ public sealed class ComposerController : IDisposable
                 inertia = newInertia;
                 inertiaCamera = newInertiaCamera;
                 id = newOperation;
-                if (newOperation is { } created) usedOperationIds.Add(created);
+                if (newOperation is { } created) RememberOperation(created);
                 if (session.Mode != ComposerMode.Panning) { panPointer = null; panCamera = null; velocityTracker.Reset(); }
             }
             var invalidateExternalQueue = !fromPump && command is CancelInput or RequestRecovery or SwitchWorkspace or BeginPan or BeginInertia or EnterOverview or UpdateInertiaSettings or NavigateCanvasCamera;
@@ -259,6 +261,15 @@ public sealed class ComposerController : IDisposable
     }
 
     private bool Fresh(Guid id) => id != Guid.Empty && !usedOperationIds.Contains(id);
+
+    // Replay rejection only needs recent identities; an unbounded set would grow for the
+    // lifetime of a long-running session. Evicting the oldest keeps the history bounded.
+    private void RememberOperation(Guid id)
+    {
+        if (!usedOperationIds.Add(id)) return;
+        operationIdHistory.Enqueue(id);
+        while (operationIdHistory.Count > RetainedOperationIdCount) usedOperationIds.Remove(operationIdHistory.Dequeue());
+    }
     private static bool MatchesPan(ComposerSnapshot state, Guid id) => state.Mode == ComposerMode.Panning && state.OperationId == id;
     private static ComposerCommandResult Reject(string reason, ComposerSnapshot snapshot) => new(false, reason, snapshot);
 

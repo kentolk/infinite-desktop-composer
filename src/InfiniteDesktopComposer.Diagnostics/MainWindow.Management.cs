@@ -77,12 +77,18 @@ public partial class MainWindow
         ManagementStatusText.Text = $"{snapshot.State} · Ожидают восстановления: {snapshot.PendingRecoveryCount} · {snapshot.Message}";
         var selectedId = (ManagedWindowsList.SelectedItem as ManagedRow)?.Id;
         var suspended = snapshot.SuspendedPins.Select(pin => pin.WindowId).ToHashSet();
-        ManagedWindowsList.ItemsSource = _store.Snapshot.Session.Windows
+        var rows = _store.Snapshot.Session.Windows
             .Where(window => snapshot.ManagedWindowIds.Contains(window.Id))
-            .Select(window => new ManagedRow(window.Id, $"{window.Id.ToString()[..8]} · {window.MatchRule.ExecutablePath} · "
-                + (suspended.Contains(window.Id) ? "свободно · ожидает монитор" : window.PinState is null ? "свободно" : "закреплено")
-                + $" · {ManagedWindowStateText(window.State)}")).ToArray();
-        ManagedWindowsList.SelectedItem = ManagedWindowsList.Items.Cast<ManagedRow>().FirstOrDefault(row => row.Id == selectedId);
+            .Select(window =>
+            {
+                var exeName = Path.GetFileName(window.MatchRule.ExecutablePath);
+                if (string.IsNullOrEmpty(exeName)) exeName = window.MatchRule.ExecutablePath;
+                return new ManagedRow(window.Id, $"{window.Id.ToString()[..8]} · {exeName} · "
+                    + (suspended.Contains(window.Id) ? "свободно · ожидает монитор" : window.PinState is null ? "свободно" : "закреплено")
+                    + $" · {ManagedWindowStateText(window.State)}");
+            }).ToArray();
+        ManagedWindowsList.ItemsSource = rows;
+        ManagedWindowsList.SelectedItem = rows.FirstOrDefault(row => row.Id == selectedId) ?? rows.FirstOrDefault();
         ShowManagementResults(snapshot.Results);
         SetManagementControls();
     }

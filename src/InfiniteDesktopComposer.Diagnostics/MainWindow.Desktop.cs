@@ -236,13 +236,10 @@ public partial class MainWindow
 
     private static string DesktopExecutablePath()
     {
-        var assembly = System.Reflection.Assembly.GetEntryAssembly()?.Location;
-        var apphost = assembly is null ? null : Path.ChangeExtension(assembly, ".exe");
-        if (apphost is not null && File.Exists(apphost)) return apphost;
+        // Assembly.Location is empty in single-file apps; ProcessPath is the reliable executable source.
         var process = Environment.ProcessPath;
-        if (process is null || string.Equals(Path.GetFileName(process), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Запустите приложение через его .exe для настройки автозапуска.");
-        return process;
+        if (process is not null && !string.Equals(Path.GetFileName(process), "dotnet.exe", StringComparison.OrdinalIgnoreCase)) return process;
+        throw new InvalidOperationException("Запустите приложение через его .exe для настройки автозапуска.");
     }
 
     private sealed class DesktopMenuRenderer : Forms.ToolStripProfessionalRenderer

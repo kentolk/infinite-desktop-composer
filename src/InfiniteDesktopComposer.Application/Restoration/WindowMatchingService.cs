@@ -1,4 +1,5 @@
 using InfiniteDesktopComposer.Domain;
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 
 namespace InfiniteDesktopComposer.Application.Restoration;
@@ -8,6 +9,8 @@ public sealed class WindowMatchIndeterminateException(string message) : InvalidO
 public sealed class WindowMatchingService : IWindowMatchingService
 {
     public const string UnknownProcessName = "<unknown>";
+    private const int MaximumCachedTitlePatterns = 256;
+    private static readonly ConcurrentDictionary<string, Regex> TitlePatternCache = new(StringComparer.Ordinal);
 
     public WindowMatchResult Match(WindowMatchRule rule, IReadOnlyCollection<RuntimeWindow> windows)
     {
@@ -21,7 +24,7 @@ public sealed class WindowMatchingService : IWindowMatchingService
                 throw new ArgumentException("One runtime token describes conflicting windows.", nameof(windows));
             unique[window.RuntimeId] = window;
         }
-        var title = rule.TitlePattern is null ? null : new Regex(rule.TitlePattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        var title = rule.TitlePattern is null ? null : CachedTitlePattern(rule.TitlePattern);
         var matches = new List<Guid>();
         var uncertain = 0;
         foreach (var window in unique.Values)
@@ -42,6 +45,14 @@ public sealed class WindowMatchingService : IWindowMatchingService
         }
         if (uncertain > 0) throw new WindowMatchIndeterminateException($"Matching metadata is incomplete for {uncertain} plausible window(s).");
         return WindowMatchResult.FromCandidates(matches);
+    }
+
+    // The same title pattern repeats for every window of a rule and every restore pass;
+    // compiling it thousands of times per restore is waste. The cache is bounded.
+    private static Regex CachedTitlePattern(string pattern)
+    {
+        if (TitlePatternCache.Count >= MaximumCachedTitlePatterns) TitlePatternCache.Clear();
+        return TitlePatternCache.GetOrAdd(pattern, static value => new Regex(value, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)));
     }
 
     private static bool MatchesOptional(string? requested, string? observed, bool ignoreCase, ref bool missing, bool normalizePath = false)

@@ -43,9 +43,10 @@ public sealed partial class WindowsWindowMotionPlatform(DiagnosticOptions option
                 exclusions.ExcludedClassNames.Contains(facts.ClassName, StringComparer.OrdinalIgnoreCase))
                 return new(null, MotionOutcome.Ineligible, "Excluded from new enrollment by user preferences.");
             var thread = NativeMethods.GetWindowThreadProcessId(handle, out var pid);
-            using var process = Process.GetProcessById(selection.ProcessId);
+            if (!TryGetProcessStartFileTimeUtc(selection.ProcessId, out var creationTime))
+                return new(null, MotionOutcome.IdentityMismatch);
             var identity = new NativeWindowIdentity(Guid.NewGuid(), selection.HandleValue, selection.ProcessId,
-                process.StartTime.ToUniversalTime().ToFileTimeUtc(), thread, selection.ExecutablePath, selection.ClassName);
+                creationTime, thread, selection.ExecutablePath, selection.ClassName);
             if (pid != selection.ProcessId || thread == 0 || !NativeMethods.IsWindow(handle)) return new(null, MotionOutcome.IdentityMismatch);
             if (!MovementNativeMethods.SetPropW(handle, Property(identity), 1)) return new(null, MotionOutcome.NativeFailure, "Could not attach lifetime nonce.", Marshal.GetLastPInvokeError());
             var result = Observe(identity);
@@ -69,7 +70,12 @@ public sealed partial class WindowsWindowMotionPlatform(DiagnosticOptions option
                 return new(null, MotionOutcome.NativeFailure, "Could not read live window placement.", Marshal.GetLastPInvokeError());
             if (!FastIdentity(identity)) return new(null, MotionOutcome.IdentityMismatch);
             var state = facts!.IsMinimized ? SavedWindowState.Minimized : facts.IsMaximized ? SavedWindowState.Maximized : SavedWindowState.Normal;
-            return new(new(identity, MovementNativeMethods.ToPixel(bounds), new(placement.Flags, placement.ShowCommand,
+            var showCommand = placement.ShowCommand is 1 or 2 or 3
+                ? placement.ShowCommand
+                : placement.ShowCommand != 0
+                    ? state switch { SavedWindowState.Minimized => 2u, SavedWindowState.Maximized => 3u, _ => 1u }
+                    : placement.ShowCommand;
+            return new(new(identity, MovementNativeMethods.ToPixel(bounds), new(placement.Flags, showCommand,
                 placement.Minimum.X, placement.Minimum.Y, placement.Maximum.X, placement.Maximum.Y, MovementNativeMethods.ToPixel(placement.Normal)), state), MotionOutcome.Applied);
         }
         catch (Exception error) when (error is not OutOfMemoryException) { return new(null, MotionOutcome.NativeFailure, error.Message); }
@@ -156,8 +162,13 @@ public sealed partial class WindowsWindowMotionPlatform(DiagnosticOptions option
             if (outcome != MotionOutcome.Applied) { results[move.WindowId] = new(move.WindowId, outcome); continue; }
             admitted.Add(move);
             if (batchFailed) continue;
+            var flags = MovementNativeMethods.MoveFlags;
+            if (NativeMethods.GetWindowRect(Handle(move.Identity), out var currentRect) &&
+                (currentRect.Right - currentRect.Left) == move.Target.Width &&
+                (currentRect.Bottom - currentRect.Top) == move.Target.Height)
+                flags |= 0x0001; // SWP_NOSIZE
             batch = MovementNativeMethods.DeferWindowPos(batch, Handle(move.Identity), 0, move.Target.Left, move.Target.Top,
-                checked((int)move.Target.Width), checked((int)move.Target.Height), MovementNativeMethods.MoveFlags);
+                checked((int)move.Target.Width), checked((int)move.Target.Height), flags);
             batchFailed = batch == 0;
         }
         // A validation/cancellation skip retains a valid HDWP, including an empty batch.
@@ -185,8 +196,13 @@ public sealed partial class WindowsWindowMotionPlatform(DiagnosticOptions option
             if (observed.Window.ScreenBounds != expected) return new(move.WindowId, MotionOutcome.Conflict,
                 "Window geometry changed before single native admission.", ObservedBounds: observed.Window.ScreenBounds);
         }
+        var flags = MovementNativeMethods.MoveFlags;
+        if (NativeMethods.GetWindowRect(Handle(move.Identity), out var currentRect) &&
+            (currentRect.Right - currentRect.Left) == move.Target.Width &&
+            (currentRect.Bottom - currentRect.Top) == move.Target.Height)
+            flags |= 0x0001; // SWP_NOSIZE
         if (!MovementNativeMethods.SetWindowPos(Handle(move.Identity), 0, move.Target.Left, move.Target.Top,
-            checked((int)move.Target.Width), checked((int)move.Target.Height), MovementNativeMethods.MoveFlags))
+            checked((int)move.Target.Width), checked((int)move.Target.Height), flags))
             return new(move.WindowId, MotionOutcome.NativeFailure, NativeError: Marshal.GetLastPInvokeError());
         return Verify(move.WindowId, move.Identity, move.Target);
     }
@@ -304,15 +320,22 @@ public sealed partial class WindowsWindowMotionPlatform(DiagnosticOptions option
             !StringComparer.Ordinal.Equals(facts.ClassName, identity.ClassName) || !FastIdentity(identity)) return MotionOutcome.IdentityMismatch;
         return current.Decision.IsCandidate ? MotionOutcome.Applied : MotionOutcome.Ineligible;
     }
+    private static bool TryGetProcessStartFileTimeUtc(int processId, out long creationTime)
+    {
+        creationTime = 0;
+        if (processId <= 0) return false;
+        using var native = NativeMethods.OpenProcess(0x1000, false, (uint)processId);
+        return !native.IsInvalid && NativeMethods.GetProcessTimes(native, out creationTime, out _, out _, out _) && creationTime > 0;
+    }
     private static bool ProcessMatches(NativeWindowIdentity identity)
     {
         try
         {
-            using var process = Process.GetProcessById(identity.ProcessId);
-            if (process.StartTime.ToUniversalTime().ToFileTimeUtc() != identity.ProcessCreationFileTimeUtc) return false;
             using var native = NativeMethods.OpenProcess(0x1000, false, (uint)identity.ProcessId);
+            if (native.IsInvalid || !NativeMethods.GetProcessTimes(native, out var creationTime, out _, out _, out _) ||
+                creationTime != identity.ProcessCreationFileTimeUtc) return false;
             var path = new StringBuilder(32768); var length = (uint)path.Capacity;
-            return !native.IsInvalid && NativeMethods.QueryFullProcessImageNameW(native, 0, path, ref length) &&
+            return NativeMethods.QueryFullProcessImageNameW(native, 0, path, ref length) &&
                 StringComparer.OrdinalIgnoreCase.Equals(path.ToString(), identity.ExecutablePath);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception) { return false; }

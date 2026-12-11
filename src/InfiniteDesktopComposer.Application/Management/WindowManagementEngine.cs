@@ -246,15 +246,14 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
             journalBlocked = false;
             foreach (var entry in before.PendingEntries.Where(e => restored.Contains(e.WindowId)))
             { ReleaseIdentitySafely(entry.Identity); bindings.Remove(entry.WindowId); observations.Remove(entry.WindowId); ForgetMonitorPin(entry.WindowId); }
-            if (after.PendingEntries.Count == 0) Complete(before);
+            if (after.PendingEntries.Count == 0) Complete(before, results);
             else Publish(ManagementState.RecoveryRequired, results, "Some windows remain unresolved; retry recovery.");
-            if (after.PendingEntries.Count == 0) Publish(ManagementState.Ready, results);
             return results.AsReadOnly();
         }
         finally { mutation.Release(); }
     }
 
-    private void Complete(RecoveryDocument? original)
+    private void Complete(RecoveryDocument? original, IReadOnlyList<MotionResult>? results = null)
     {
         while (true)
         {
@@ -266,7 +265,7 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
         startup = false;
         journalBlocked = false;
         Interlocked.Exchange(ref recovery, 0);
-        Publish(ManagementState.Ready, []);
+        Publish(ManagementState.Ready, results ?? []);
     }
 
     private void OnChanged(object? sender, ComposerSnapshot value)
@@ -286,18 +285,17 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
 
     private async Task ProcessAsync()
     {
+        var retryCurrent = false;
         while (true)
         {
             (ComposerSnapshot Snapshot, long Epoch) work;
             bool lifecycle;
             lock (queueGate)
             {
-                if (pending is not { } next)
-                {
-                    if (!lifecyclePending) { workerActive = false; return; }
-                    next = (controller.Snapshot, Volatile.Read(ref epoch));
-                }
-                work = next; pending = null; lifecycle = lifecyclePending; lifecyclePending = false;
+                if (pending is { } next) { work = next; pending = null; retryCurrent = false; }
+                else if (lifecyclePending || retryCurrent) { work = (controller.Snapshot, Volatile.Read(ref epoch)); retryCurrent = false; }
+                else { workerActive = false; return; }
+                lifecycle = lifecyclePending; lifecyclePending = false;
             }
             await mutation.WaitAsync().ConfigureAwait(false);
             try
@@ -351,10 +349,10 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                             MonitorPinGeometry.TryCapture(actual.ScreenBounds, topology, out var actualMonitor);
                             rebased = rebased!.Pin(new(new(actual.ScreenBounds.Left, actual.ScreenBounds.Top), actualMonitor?.MonitorId ?? pin.MonitorId));
                         }
-                        if (CanManage(controller.Snapshot) && work.Epoch == Volatile.Read(ref epoch) &&
-                            controller.Dispatch(new ReplaceManagedWindows(live.Version, live.Session.Workspace.Id,
-                                live.Session.Windows.Select(w => w.Id == placement.Id ? rebased! : w).ToArray())).Applied)
+                        if (CanManage(controller.Snapshot) && work.Epoch == Volatile.Read(ref epoch))
                         {
+                            if (controller.Dispatch(new ReplaceManagedWindows(live.Version, live.Session.Workspace.Id,
+                                live.Session.Windows.Select(w => w.Id == placement.Id ? rebased! : w).ToArray())).Applied) {
                             observations[placement.Id] = new(actual.ScreenBounds, anchor, SavedWindowState.Normal, true);
                             if (rebased!.PinState is not null && !MonitorPinGeometry.TryCapture(actual.ScreenBounds, topology, out _))
                             {
@@ -363,6 +361,8 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                             }
                             else UpdateMonitorAnchor(rebased!, actual.ScreenBounds, topology);
                             Publish(CurrentState(), []);
+                            }
+                            else retryCurrent = true;
                         }
                         // Retry from a fresh snapshot after either CAS result; no stale sibling motion.
                         rebasedFrame = true;

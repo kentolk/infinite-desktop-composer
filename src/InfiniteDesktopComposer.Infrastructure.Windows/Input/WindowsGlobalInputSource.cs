@@ -139,10 +139,11 @@ public sealed class WindowsGlobalInputSource : IGlobalInputSource
 
         private void Execute()
         {
-            nint mouseHook = 0, keyboardHook = 0;
+            nint mouseHook = 0, keyboardHook = 0, previousDpi = 0;
             var hotkeyRegistered = false;
             try
             {
+                previousDpi = NativeMethods.SetThreadDpiAwarenessContext(-4);
                 Native.PeekMessageW(out _, 0, 0, 0, 0);
                 Volatile.Write(ref threadId, Native.GetCurrentThreadId());
                 if (Volatile.Read(ref stopRequested) != 0) return;
@@ -194,6 +195,7 @@ public sealed class WindowsGlobalInputSource : IGlobalInputSource
                 if (keyboardHook != 0) Native.UnhookWindowsHookEx(keyboardHook);
                 if (mouseHook != 0) Native.UnhookWindowsHookEx(mouseHook);
                 if (hotkeyRegistered) Native.UnregisterHotKey(0, HotkeyId);
+                if (previousDpi != 0) NativeMethods.SetThreadDpiAwarenessContext(previousDpi);
                 Started.TrySetResult(new InputStartResult(false, null, "Input startup was stopped."));
                 GC.KeepAlive(mouseCallback);
                 GC.KeepAlive(keyboardCallback);

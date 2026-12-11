@@ -42,6 +42,8 @@ public static class MonitorPinGeometry
         if (monitor is null || !TryInt(monitor.Bounds.Left, out var x) || !TryInt(monitor.Bounds.Top, out var y) || !TryArea(monitor.WorkArea, out var work)) return false;
         var relative = anchor.RelativeBounds;
         if (!TryRect((long)x + relative.Left, (long)y + relative.Top, relative.Width, relative.Height, true, out var original)) return false;
+        // Position is clamped so the reachable-title region stays inside the work area, but the
+        // window keeps its original size: clamping size here would silently resize restored windows.
         var width = Math.Min(ReachableTitleWidth, Math.Min(original.Width, work.Width));
         var height = Math.Min(ReachableTitleHeight, Math.Min(original.Height, work.Height));
         var left = Math.Clamp((long)original.Left, (long)work.Left - original.Width + width, work.Right - width);

@@ -58,6 +58,7 @@ public sealed partial class WorkspaceCoordinator
             await persistence.SaveDefinitionAsync(wanted, true, cancel.Token).ConfigureAwait(false); ActiveDefinition = wanted;
             CaptureIntent(controller.Snapshot, engine.Snapshot);
             var inventory = await runtime.ReadAsync(cancel.Token).ConfigureAwait(false);
+            var byRuntime = IndexByRuntime(inventory);
             var initial = EvaluateAll(ordered, inventory);
             foreach (var window in ordered)
             {
@@ -73,6 +74,7 @@ public sealed partial class WorkspaceCoordinator
                 {
                     // A discovery token is not lasting authority: rematch immediately before each enrollment.
                     inventory = await runtime.ReadAsync(cancel.Token).ConfigureAwait(false);
+                    byRuntime = IndexByRuntime(inventory);
                     var fresh = EvaluateAll(ordered, inventory);
                     if (fresh.Errors.TryGetValue(window.Id, out var error)) { results[window.Id] = FailedWindow(window.Id, error); continue; }
                     var match = fresh.Matches[window.Id];
@@ -90,6 +92,7 @@ public sealed partial class WorkspaceCoordinator
                         catch (Exception failure) when (failure is not OutOfMemoryException) { launchError = failure; }
                         if (launched is { Status: LaunchStatus.Denied, Attempts: 0 } && launchError is null) launchClaims.Remove(claim);
                         inventory = await runtime.ReadAsync(cancel.Token).ConfigureAwait(false);
+                        byRuntime = IndexByRuntime(inventory);
                         fresh = EvaluateAll(ordered, inventory);
                         if (fresh.Errors.TryGetValue(window.Id, out error)) { results[window.Id] = FailedWindow(window.Id, error); continue; }
                         match = fresh.Matches[window.Id];
@@ -103,7 +106,8 @@ public sealed partial class WorkspaceCoordinator
                             detail: Nonempty(launchError?.Message ?? launched?.Detail, "No unique window appeared after launch."));
                         continue;
                     }
-                    var candidate = inventory.Single(item => item.RuntimeId == match.UniqueWindowId);
+                    if (match.UniqueWindowId is not { } uniqueId || !byRuntime.TryGetValue(uniqueId, out var candidate))
+                    { results[window.Id] = new(window.Id, RestoreWindowStatus.NotFound, detail: "Matched runtime window disappeared before enrollment."); continue; }
                     results[window.Id] = await EnrollSavedAsync(window, candidate, wanted.MonitorPins.SingleOrDefault(pin => pin.WindowId == window.Id), revision, cancel.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { results[window.Id] = FailedWindow(window.Id, "Restoration was cancelled or superseded."); }
@@ -126,12 +130,19 @@ public sealed partial class WorkspaceCoordinator
             CaptureIntentIfCurrent(); lock (pendingGate) if (initialized && generation > savedGeneration) QueueAutosaveLocked(); Publish();
         }
     }
+    private static Dictionary<Guid, RuntimeWindow> IndexByRuntime(IReadOnlyList<RuntimeWindow> inventory)
+    {
+        var index = new Dictionary<Guid, RuntimeWindow>(inventory.Count);
+        foreach (var window in inventory) index[window.RuntimeId] = window;
+        return index;
+    }
     private sealed record MatchBatch(Dictionary<Guid, WindowMatchResult> Matches, Dictionary<Guid, string> Errors, HashSet<Guid> DuplicateClaims);
     private MatchBatch EvaluateAll(IReadOnlyList<WindowPlacement> windows, IReadOnlyList<RuntimeWindow> inventory)
     {
         var matches = new Dictionary<Guid, WindowMatchResult>(); var errors = new Dictionary<Guid, string>();
+        var snapshot = inventory.ToArray();
         foreach (var window in windows)
-            try { matches[window.Id] = matcher.Match(window.MatchRule, inventory.ToArray()); }
+            try { matches[window.Id] = matcher.Match(window.MatchRule, snapshot); }
             catch (Exception error) when (error is not OutOfMemoryException and not OperationCanceledException) { errors[window.Id] = Nonempty(error.Message, "Matching was inconclusive."); }
         var duplicates = matches.Where(pair => pair.Value.Status == WindowMatchStatus.Unique).GroupBy(pair => pair.Value.UniqueWindowId)
             .Where(group => group.Count() > 1).SelectMany(group => group.Select(pair => pair.Key)).ToHashSet();

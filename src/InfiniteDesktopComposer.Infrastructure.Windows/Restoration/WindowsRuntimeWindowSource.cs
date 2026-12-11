@@ -25,7 +25,9 @@ public sealed class WindowsRuntimeWindowSource(IWindowCatalog? catalog = null, D
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (events is null) { events = new(this); events.Thread.Start(); }
+            // A watcher that died from a hook failure is replaced so discovery can recover.
+            // An explicitly stopped watcher stays stopped: that fail-closed state is a tested contract.
+            if (events is not { } watcher || watcher.Faulted) { events = new(this); events.Thread.Start(); }
             await events.Started.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             if (events.Exited.Task.IsCompleted) throw new WindowMatchIndeterminateException("Runtime lifetime observation is unavailable.");
             var snapshot = await Task.Run(() => catalog.Scan(options, cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -113,7 +115,9 @@ public sealed class WindowsRuntimeWindowSource(IWindowCatalog? catalog = null, D
         private readonly WindowsRuntimeWindowSource owner;
         private readonly LifecycleNativeMethods.EventProcedure callback;
         private int stopped;
+        private int faulted;
         private uint threadId;
+        internal bool Faulted => Volatile.Read(ref faulted) != 0;
         internal Thread Thread { get; }
         internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -153,7 +157,7 @@ public sealed class WindowsRuntimeWindowSource(IWindowCatalog? catalog = null, D
                     LifecycleNativeMethods.TranslateMessage(ref message); LifecycleNativeMethods.DispatchMessageW(ref message);
                 }
             }
-            catch (Exception error) { Started.TrySetException(error); }
+            catch (Exception error) { Interlocked.Exchange(ref faulted, 1); Started.TrySetException(error); }
             finally
             {
                 if (hook != 0) LifecycleNativeMethods.UnhookWinEvent(hook);

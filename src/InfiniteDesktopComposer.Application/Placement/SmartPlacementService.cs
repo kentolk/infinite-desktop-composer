@@ -49,19 +49,20 @@ public sealed class SmartPlacementService : ISmartPlacementService
         var targetY = target.Top + target.Size.Height / 2;
         var enumerators = regions.Select(region => Origins(region, obstacles).GetEnumerator()).ToArray();
         var finished = new bool[enumerators.Length];
+        var unfinished = enumerators.Length;
         var unique = new HashSet<(double Left, double Top, double Width, double Height)>();
         var proposals = new List<Proposal>();
         var tested = 0;
         try
         {
-            while (tested < MaximumCandidates && finished.Any(done => !done))
+            while (tested < MaximumCandidates && unfinished > 0)
             {
                 // Give every monitor one proposal per round before expanding crowded primary candidates.
                 for (var index = 0; index < regions.Length && tested < MaximumCandidates; index++)
                 {
                     if (finished[index]) continue;
                     var iterator = enumerators[index];
-                    if (!iterator.MoveNext()) { finished[index] = true; continue; }
+                    if (!iterator.MoveNext()) { finished[index] = true; unfinished--; continue; }
                     tested++;
                     var region = regions[index]; var (left, top) = iterator.Current;
                     if (!unique.Add((left, top, region.Width, region.Height)) ||

@@ -127,16 +127,28 @@ public sealed class ComposerCommandPump : IComposerCommandSink, IAsyncDisposable
         }
     }
 
+    private static readonly TimeSpan InertiaTickInterval = TimeSpan.FromMilliseconds(16);
+    private static readonly TimeSpan IdlePollInterval = TimeSpan.FromMilliseconds(100);
+
     private async Task TickLoopAsync()
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(16));
         try
         {
-            while (await timer.WaitForNextTickAsync(tickerStop.Token).ConfigureAwait(false))
+            // A background app must not wake the CPU at frame rate while idle. The timer is
+            // recreated on mode transitions: 16 ms only while inertia actually runs, 100 ms idle.
+            // Inertia physics is time-based, so a slow first tick only delays the start.
+            var interval = IdlePollInterval;
+            while (true)
             {
-                var live = controller.Snapshot;
-                if (live.Mode == ComposerMode.Inertia && live.OperationId is { } id && controller.IsInertiaRunning)
-                    TryPost(new TickInertia(id, Environment.TickCount64));
+                using var timer = new PeriodicTimer(interval);
+                while (await timer.WaitForNextTickAsync(tickerStop.Token).ConfigureAwait(false))
+                {
+                    var live = controller.Snapshot;
+                    var inertiaActive = live.Mode == ComposerMode.Inertia && live.OperationId is not null && controller.IsInertiaRunning;
+                    if (inertiaActive && live.OperationId is { } id) TryPost(new TickInertia(id, Environment.TickCount64));
+                    var desired = inertiaActive ? InertiaTickInterval : IdlePollInterval;
+                    if (desired != interval) { interval = desired; break; }
+                }
             }
         }
         catch (OperationCanceledException) when (tickerStop.IsCancellationRequested) { }

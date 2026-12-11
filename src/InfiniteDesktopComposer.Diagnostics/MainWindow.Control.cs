@@ -51,7 +51,8 @@ public partial class MainWindow
     private nint HostWindowProcedure(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
         // Cancellation is an atomic signal only; no capture is taken from another process.
-        if (!_closed && message is 0x001F or 0x0215) // WM_CANCELMODE / WM_CAPTURECHANGED
+        if (!_closed && message is 0x001F or 0x0215 // WM_CANCELMODE / WM_CAPTURECHANGED
+            && _controller.Snapshot.Mode is ComposerMode.Panning or ComposerMode.Inertia or ComposerMode.Overview)
             _pump.RequestCancel(InputCancelReason.CaptureLost);
         return 0;
     }
@@ -152,6 +153,13 @@ public partial class MainWindow
         finally { _inputBusy = false; SetInputControls(); }
     }
 
+    private void RecordCleanupFailure(Exception exception)
+    {
+        _managementCleanupFailed = true;
+        ManagementStatusText.Text = "Завершение не подтверждено: " + exception.Message;
+        if (_options.SmokeTest) ((App)System.Windows.Application.Current).MarkSmokeFailed();
+    }
+
     private void OnCancelInputClick(object sender, RoutedEventArgs e) => _pump.RequestCancel(InputCancelReason.User);
     private void OnRecoveryClick(object sender, RoutedEventArgs e) => _commandSink.RequestRecovery();
     private void OnCompleteRecoveryClick(object sender, RoutedEventArgs e)
@@ -203,9 +211,13 @@ public partial class MainWindow
         finally
         {
             _inputLifecycle.Release();
-            await CloseSessionsAsync();
-            await CloseManagementAsync();
-            await CloseSessionStorageAsync();
+            // Cleanup must complete even if one stage fails: each stage records its own failure.
+            try { await CloseSessionsAsync(); }
+            catch (Exception exception) { RecordCleanupFailure(exception); }
+            try { await CloseManagementAsync(); }
+            catch (Exception exception) { RecordCleanupFailure(exception); }
+            try { await CloseSessionStorageAsync(); }
+            catch (Exception exception) { RecordCleanupFailure(exception); }
             try { await _pump.DisposeAsync(); }
             catch (Exception)
             {
