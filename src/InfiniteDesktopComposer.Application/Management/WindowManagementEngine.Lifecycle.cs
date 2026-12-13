@@ -86,6 +86,8 @@ public sealed partial class WindowManagementEngine
         if (!CanManage(controller.Snapshot) || !controller.Dispatch(new ReplaceManagedWindows(live.Version,
             live.Session.Workspace.Id, live.Session.Windows.Where(w => w.Id != id).ToArray())).Applied) return false;
         bindings.Remove(id); observations.Remove(id); ForgetMonitorPin(id);
+        // The tracked window is gone; leave a live placeholder unless it was merely replaced.
+        if (live.Session.Windows.FirstOrDefault(w => w.Id == id) is { } dropped) RecordPhantomClosed(dropped, identity);
         Publish(CurrentState(), [new(id, MotionOutcome.IdentityMismatch,
             document?.PendingEntries.Any(e => e.WindowId == id) == true
                 ? "Live binding removed; original recovery identity retained without reassignment."

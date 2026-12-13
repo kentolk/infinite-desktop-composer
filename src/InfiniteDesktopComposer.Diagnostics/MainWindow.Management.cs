@@ -22,6 +22,7 @@ public partial class MainWindow
     private int _managementRenderScheduled;
     private readonly object _managementRenderGate = new();
     private ManagementSnapshot? _pendingManagementSnapshot;
+    private PhantomWindowController? _phantoms;
 
     private async Task InitializeManagementAsync(string? isolatedPath = null, bool useSqlite = false)
     {
@@ -39,10 +40,17 @@ public partial class MainWindow
             }
             else journal = new AtomicFileRecoveryJournal(path);
             _motionPlatform = new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId));
+            var phantomActivation = new WindowsPhantomActivation();
             _management = new WindowManagementEngine(_controller, _store,
                 _motionPlatform, journal,
-                _options.SmokeTest ? null : new WindowsWindowEventSource());
+                _options.SmokeTest ? null : new WindowsWindowEventSource(),
+                phantomActivation, phantomActivation);
             _management.Changed += OnManagementChanged;
+            _phantoms?.Dispose();
+            _phantoms = _options.SmokeTest ? null : new PhantomWindowController(_management.Phantoms,
+                () => _store.Snapshot.Session.Camera.Fallback,
+                p => _ = _management.ActivatePhantomAsync(p.Id),
+                p => _management.DismissPhantom(p.Id));
             await _management.InitializeAsync();
             if (_workspaceStorage is not null) await InitializeSessionsAsync();
             if (!_closed) RenderManagement(_management.Snapshot);
@@ -227,6 +235,7 @@ public partial class MainWindow
     private async Task CloseManagementAsync()
     {
         StopCandidateRefresh();
+        _phantoms?.Dispose(); _phantoms = null;
         if (_management is null) return;
         _management.Changed -= OnManagementChanged;
         try { _management.RequestRecovery(); await _management.DisposeAsync(); }

@@ -44,13 +44,16 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
     private readonly IWindowLifecycleSource? lifecycleSource;
     private ManagementSnapshot snapshot = new(ManagementState.Initializing, [], [], 0);
 
-    public WindowManagementEngine(ComposerController controller, ComposerStateStore store, IWindowMotionPlatform platform, IRecoveryJournal journal, IWindowLifecycleSource? lifecycleSource = null)
+    public WindowManagementEngine(ComposerController controller, ComposerStateStore store, IWindowMotionPlatform platform, IRecoveryJournal journal, IWindowLifecycleSource? lifecycleSource = null,
+        IPhantomActivationService? phantomActivation = null, IWindowTitleSource? windowTitles = null)
     {
         this.controller = controller ?? throw new ArgumentNullException(nameof(controller));
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         this.platform = platform ?? throw new ArgumentNullException(nameof(platform));
         this.journal = journal ?? throw new ArgumentNullException(nameof(journal));
         this.lifecycleSource = lifecycleSource;
+        this.phantomActivation = phantomActivation;
+        this.windowTitles = windowTitles;
         if (lifecycleSource is not null) lifecycleSource.Invalidated += OnLifecycleInvalidated;
         store.Changed += OnChanged;
     }
@@ -345,6 +348,8 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                         continue;
                     }
                     var actual = observed.Window;
+                    // A visible origin no longer needs its minimized placeholder.
+                    if (actual.State != SavedWindowState.Minimized) CleanupPhantomOnVisible(placement.Id);
                     var hostCamera = CameraFor(live.Session.Camera, HostKeyOf(actual.ScreenBounds, topology));
                     observations.TryGetValue(placement.Id, out var previous);
                     if (ReconcileMonitorPin(live, placement, identity, actual, topology, work.Epoch, results, out var skipWindow))
@@ -352,6 +357,7 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                     if (skipWindow) continue;
                     if (actual.State != SavedWindowState.Normal)
                     {
+                        if (actual.State == SavedWindowState.Minimized) RecordPhantomMinimized(placement, identity);
                         if (placement.State != actual.State && TryReplace(live, placement.WithState(actual.State)))
                         {
                             observations[placement.Id] = new(previous?.Bounds ?? actual.ScreenBounds, hostCamera, actual.State, previous?.HasNormal ?? false);
