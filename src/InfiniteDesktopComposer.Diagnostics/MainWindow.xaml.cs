@@ -92,7 +92,7 @@ public partial class MainWindow : Window
             ErrorsExpander.Header = $"Ошибки отдельных запросов: {result.Failures.Count}";
             var candidates = result.Windows.Count(window => window.Decision.IsCandidate);
             SummaryText.Text = $"Окон: {result.Windows.Count}   ·   Кандидатов: {candidates}   ·   Исключено: {result.Windows.Count - candidates}   ·   Мониторов: {result.Monitors.Count}";
-            RenderGeometry(_store.Snapshot.Session.Camera);
+            RenderGeometry(_store.Snapshot.Session.Camera.Fallback);
             StatusText.Text = $"Снимок {DateTime.Now:HH:mm:ss} · {stopwatch.ElapsedMilliseconds} мс · DPI мониторов измерен отдельным невидимым PMv2-окном."
                 + (_options.SmokeTest ? " · Заголовки скрыты в smoke-снимке." : string.Empty);
         }

@@ -121,7 +121,7 @@ public partial class OverviewWindow : Window
     internal void FitView()
     {
         if (IsDesktopNavigation || !initialized || CurrentDraft is not { } draft || !TryViewport(out var viewport)) return;
-        if (OverviewEditorGeometry.TryFit(OverviewEditorGeometry.Scene(draft.Layout.Windows, draft.Source.Camera, topology), viewport!, draft.Source.Camera, out var fit)) view = fit!;
+        if (OverviewEditorGeometry.TryFit(OverviewEditorGeometry.Scene(draft.Layout.Windows, draft.Source.Camera.Fallback, topology), viewport!, draft.Source.Camera.Fallback, out var fit)) view = fit!;
         RenderCards();
     }
 
@@ -165,7 +165,7 @@ public partial class OverviewWindow : Window
             ScreenRect? projected = null;
             var displayable = IsDesktopNavigation
                 ? DesktopOverviewGeometry.TryProject(placement, desktop!.Bounds, view, out projected)
-                : OverviewGeometry.TryDisplayBounds(placement, draft.Source.Camera, out var world)
+                : OverviewGeometry.TryDisplayBounds(placement, draft.Source.Camera.Fallback, out var world)
                     && CoordinateTransform.TryWorldRectToScreen(world!, view, new(0, 0), out projected);
             if (!displayable || projected is null)
             { card.Frame.Visibility = Visibility.Collapsed; continue; }

@@ -14,17 +14,21 @@ public sealed class ComposerController : IDisposable
     private CancellationTokenSource? operation;
     private ScreenPoint? panPointer;
     private CameraState? panCamera;
+    private string? panMonitorKey;
     private readonly PanVelocityTracker velocityTracker = new();
     private InertiaMotion? inertia;
     private InertiaSettings inertiaSettings = InertiaSettings.Default;
     private CameraState? inertiaCamera;
+    private string? inertiaMonitorKey;
     private bool overviewApplying;
     private bool disposed;
+    private readonly Func<ScreenPoint, string?>? monitorResolver;
 
-    public ComposerController(ComposerStateStore store)
+    public ComposerController(ComposerStateStore store, Func<ScreenPoint, string?>? monitorResolver = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
+        this.monitorResolver = monitorResolver;
     }
 
     public ComposerSnapshot Snapshot => store.Snapshot;
@@ -62,6 +66,7 @@ public sealed class ComposerController : IDisposable
             Guid? newOperation = null;
             InertiaMotion? newInertia = null;
             CameraState? newInertiaCamera = null;
+            string? newInertiaMonitorKey = null;
             switch (command)
             {
                 case UpdateInertiaSettings update:
@@ -91,7 +96,9 @@ public sealed class ComposerController : IDisposable
                     if (!Fresh(begin.GestureId) || begin.Pointer is null)
                         return Reject("Pan requires a fresh identity and pointer.", before);
                     panPointer = begin.Pointer;
-                    panCamera = session.Camera;
+                    // A gesture belongs to the monitor under its initial pointer; later moves cannot steal it.
+                    panMonitorKey = monitorResolver?.Invoke(begin.Pointer);
+                    panCamera = panMonitorKey is null ? session.Camera.Fallback : session.Camera[panMonitorKey];
                     velocityTracker.Reset();
                     if (begin.TimestampMilliseconds is { } beginTime) velocityTracker.Record(begin.Pointer, beginTime);
                     session = session.WithMode(ComposerMode.Panning);
@@ -104,7 +111,8 @@ public sealed class ComposerController : IDisposable
                         return Reject("Stale pan movement.", before);
                     if (!TryPanCamera(move.Pointer, out var moveCamera))
                         return Reject("Pan produced a nonfinite position.", before);
-                    session = session.WithCamera(moveCamera!);
+                    // The gesture belongs to the monitor resolved at BeginPan; other monitors keep their cameras.
+                    session = session.WithMonitorCamera(panMonitorKey, moveCamera!);
                     if (move.TimestampMilliseconds is { } moveTime) velocityTracker.Record(move.Pointer, moveTime);
                     else velocityTracker.Reset();
                     break;
@@ -113,7 +121,7 @@ public sealed class ComposerController : IDisposable
                         return Reject("Stale pan end.", before);
                     if (!TryPanCamera(end.Pointer, out var endCamera))
                         return Reject("Pan produced a nonfinite position.", before);
-                    session = session.WithCamera(endCamera!).WithMode(ComposerMode.Normal);
+                    session = session.WithMonitorCamera(panMonitorKey, endCamera!).WithMode(ComposerMode.Normal);
                     if (inertiaSettings.Enabled && end.TimestampMilliseconds is { } endTime && velocityTracker.TryRelease(end.Pointer, endTime, out var velocity))
                     {
                         var candidate = new InertiaMotion(velocity!, endTime, inertiaSettings);
@@ -121,6 +129,7 @@ public sealed class ComposerController : IDisposable
                         {
                             newInertia = candidate;
                             newInertiaCamera = endCamera;
+                            newInertiaMonitorKey = panMonitorKey;
                             session = session.WithMode(ComposerMode.Inertia);
                             newOperation = Guid.NewGuid();
                         }
@@ -130,6 +139,7 @@ public sealed class ComposerController : IDisposable
                 case TickInertia tick:
                     if (before.Mode != ComposerMode.Inertia || id != tick.OperationId || inertia is null || inertiaCamera is null ||
                         !inertia.TryAdvance(tick.TimestampMilliseconds, out var frame)) return Reject("Stale or invalid inertia tick.", before);
+                    // Inertia offsets are screen pixels; the 1:1 projection maps them straight to world space.
                     var inertiaX = inertiaCamera.Position.X - frame!.OffsetX;
                     var inertiaY = inertiaCamera.Position.Y - frame.OffsetY;
                     if (!double.IsFinite(inertiaX) || !double.IsFinite(inertiaY))
@@ -137,7 +147,7 @@ public sealed class ComposerController : IDisposable
                         session = session.WithMode(ComposerMode.Normal); replaceOperation = true;
                         break;
                     }
-                    session = session.WithCamera(new(new(inertiaX, inertiaY), inertiaCamera.Zoom));
+                    session = session.WithMonitorCamera(inertiaMonitorKey, new(new(inertiaX, inertiaY), inertiaCamera.Zoom));
                     if (frame.Stopped) { session = session.WithMode(ComposerMode.Normal); replaceOperation = true; }
                     break;
                 case NavigateCamera navigate:
@@ -145,7 +155,7 @@ public sealed class ComposerController : IDisposable
                         before.Mode is ComposerMode.Overview or ComposerMode.Recovery || navigate.TargetCamera is null ||
                         !session.Windows.Any(w => w.Id == navigate.WindowId && w.PinState is null && w.State == SavedWindowState.Normal))
                         return Reject("Stale or unavailable navigation target.", before);
-                    session = session.WithCamera(navigate.TargetCamera).WithMode(ComposerMode.Normal);
+                    session = session.WithMonitorCamera(navigate.MonitorKey, navigate.TargetCamera).WithMode(ComposerMode.Normal);
                     replaceOperation = true;
                     cancellation = InputCancelReason.NewOperation;
                     break;
@@ -153,9 +163,21 @@ public sealed class ComposerController : IDisposable
                     if (before.Version != navigate.ExpectedVersion || session.Workspace.Id != navigate.WorkspaceId ||
                         before.Mode != ComposerMode.Normal || navigate.TargetCamera is null || navigate.TargetCamera.Zoom != 1)
                         return Reject("Stale or unavailable canvas navigation target.", before);
-                    session = session.WithCamera(navigate.TargetCamera);
+                    // Whole-desktop navigation: every monitor adopts the accepted 1:1 camera.
+                    session = session.WithCamera(session.Camera.WithAllMonitors(navigate.TargetCamera));
                     replaceOperation = true;
                     cancellation = InputCancelReason.NewOperation;
+                    break;
+                case ZoomMonitorCamera zoom:
+                    if (before.Mode is ComposerMode.Overview or ComposerMode.Recovery)
+                        return Reject("Zoom is blocked in the current mode.", before);
+                    if (zoom.Pointer is null || zoom.Delta == 0)
+                        return Reject("Zoom requires a pointer and a non-zero delta.", before);
+                    var zoomMonitorKey = monitorResolver?.Invoke(zoom.Pointer);
+                    var zoomSource = zoomMonitorKey is null ? session.Camera.Fallback : session.Camera[zoomMonitorKey];
+                    if (!Overview.DesktopOverviewGeometry.TryWheel(zoomSource, zoom.Pointer, zoom.Delta, out var zoomedCamera))
+                        return Reject("Zoom produced a nonrepresentable camera.", before);
+                    session = session.WithMonitorCamera(zoomMonitorKey, zoomedCamera!);
                     break;
                 case BeginInertia begin:
                     if (before.Mode is ComposerMode.Overview or ComposerMode.Recovery)
@@ -245,9 +267,10 @@ public sealed class ComposerController : IDisposable
                 operation = newOperation is null ? null : new CancellationTokenSource();
                 inertia = newInertia;
                 inertiaCamera = newInertiaCamera;
+                inertiaMonitorKey = newInertiaMonitorKey;
                 id = newOperation;
                 if (newOperation is { } created) RememberOperation(created);
-                if (session.Mode != ComposerMode.Panning) { panPointer = null; panCamera = null; velocityTracker.Reset(); }
+                if (session.Mode != ComposerMode.Panning) { panPointer = null; panCamera = null; panMonitorKey = null; velocityTracker.Reset(); }
             }
             var invalidateExternalQueue = !fromPump && command is CancelInput or RequestRecovery or SwitchWorkspace or BeginPan or BeginInertia or EnterOverview or UpdateInertiaSettings or NavigateCanvasCamera;
             published = new(before.Version + 1, session, draft, id, cancellation,
@@ -275,6 +298,7 @@ public sealed class ComposerController : IDisposable
 
     private bool TryPanCamera(ScreenPoint pointer, out CameraState? camera)
     {
+        // Phase-4 projection is 1:1 (world − camera); zoom never scales the main canvas.
         var x = panCamera!.Position.X - (pointer.X - panPointer!.X);
         var y = panCamera.Position.Y - (pointer.Y - panPointer.Y);
         camera = double.IsFinite(x) && double.IsFinite(y)
@@ -302,7 +326,8 @@ public sealed class ComposerController : IDisposable
             operation = null;
             panPointer = null;
             panCamera = null;
-            inertia = null; inertiaCamera = null; velocityTracker.Reset();
+            panMonitorKey = null;
+            inertia = null; inertiaCamera = null; inertiaMonitorKey = null; velocityTracker.Reset();
             var before = Snapshot;
             published = new(before.Version + 1,
                 before.Session.WithMode(before.Mode == ComposerMode.Recovery ? ComposerMode.Recovery : ComposerMode.Normal),

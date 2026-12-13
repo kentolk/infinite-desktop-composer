@@ -56,7 +56,7 @@ public sealed class SavedWindowStateTests(ITestOutputHelper output)
             var facts = new WindowsWindowCatalog().Inspect(handle, new(Environment.ProcessId))!.Facts;
             return state == SavedWindowState.Maximized ? facts.IsMaximized : facts.IsMinimized;
         });
-        var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Initial non-Normal geometry"), new(new(0, 0), 1), []));
+        var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Initial non-Normal geometry"), new CameraState(new(0, 0), 1), []));
         using var controller = new ComposerController(store);
         var journal = new AtomicFileRecoveryJournal(Path.Combine(fixture.Directory, "initial-state.json"));
         await using var engine = new WindowManagementEngine(controller, store, platform, journal);
@@ -109,7 +109,7 @@ public sealed class SavedWindowStateTests(ITestOutputHelper output)
         var saved = new WindowPlacement(id, workspace.Id,
             new(Path.GetFileNameWithoutExtension(fixture.Selections[0].ExecutablePath), fixture.Selections[0].ExecutablePath, fixture.Selections[0].ClassName),
             new(new(target.Left, target.Top), new(target.Width, target.Height)), state);
-        var store = new ComposerStateStore(new(workspace, new(new(0, 0), 1), [saved])); using var controller = new ComposerController(store);
+        var store = new ComposerStateStore(new(workspace, new CameraState(new(0, 0), 1), [saved])); using var controller = new ComposerController(store);
         var journal = new AtomicFileRecoveryJournal(Path.Combine(fixture.Directory, "saved-state.json"));
         await using var engine = new WindowManagementEngine(controller, store, platform, journal);
         await engine.InitializeAsync(TestContext.Current.CancellationToken);

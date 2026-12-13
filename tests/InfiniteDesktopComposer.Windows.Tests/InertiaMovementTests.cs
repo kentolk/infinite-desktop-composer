@@ -26,7 +26,7 @@ public sealed class InertiaMovementTests(ITestOutputHelper output)
 
         Fling(fixture.Controller, 1000);
         Assert.Equal(ComposerMode.Inertia, fixture.Controller.Snapshot.Mode);
-        Assert.Equal(new VirtualPoint(-60, 0), fixture.Controller.Snapshot.Session.Camera.Position);
+        Assert.Equal(new VirtualPoint(-60, 0), fixture.Controller.Snapshot.Session.Camera.Fallback.Position);
         var operation = fixture.Controller.Snapshot.OperationId!.Value;
         var operationToken = fixture.Controller.OperationToken;
         await fixture.Engine.DrainAsync(Token);
@@ -205,7 +205,7 @@ public sealed class InertiaMovementTests(ITestOutputHelper output)
         internal static async Task<Fixture> Create()
         {
             var server = await MovementTests.Server.Start();
-            var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Owned phase 7 inertia"), new(new(0, 0), 1), []));
+            var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Owned phase 7 inertia"), new CameraState(new(0, 0), 1), []));
             var controller = new ComposerController(store);
             var platform = new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId));
             var path = Path.Combine(server.Directory, "inertia-recovery.json");

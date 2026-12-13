@@ -9,7 +9,7 @@ public sealed class OverviewControllerTests
     {
         var workspace = new WorkspaceIdentity(Guid.NewGuid(), "Overview");
         window = new(Guid.NewGuid(), workspace.Id, new("fixture"), new(new(1000, 500), new(300, 200)));
-        return new(new(new(workspace, new(new(0, 0), 1), [window])));
+        return new(new(new(workspace, new CameraState(new(0, 0), 1), [window])));
     }
 
     [Fact]
@@ -96,7 +96,7 @@ public sealed class OverviewControllerTests
         controller.Dispatch(new EndPan(gesture, new(50, 0)));
         Assert.False(controller.Dispatch(new EnterOverview(requested.Version, requested.InputRevision)).Applied);
         Assert.Equal(ComposerMode.Normal, controller.Snapshot.Mode);
-        Assert.Equal(-50, controller.Snapshot.Session.Camera.Position.X);
+        Assert.Equal(-50, controller.Snapshot.Session.Camera.Fallback.Position.X);
     }
 
     [Fact]

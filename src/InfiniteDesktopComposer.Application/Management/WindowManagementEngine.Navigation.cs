@@ -75,11 +75,14 @@ public sealed partial class WindowManagementEngine
                 if (placement.PinState is not null)
                     return new(windowId, MotionOutcome.Applied, "Pinned window keeps its current screen position.");
 
+                var topology = platform.ReadTopology();
+                var hostKey = HostKeyOf(actual.ScreenBounds, topology);
+                var hostCamera = CameraFor(live.Session.Camera, hostKey);
                 observations.TryGetValue(windowId, out var previous);
                 if (placement.State != SavedWindowState.Normal || previous is not null &&
                     (previous.State != SavedWindowState.Normal || previous.Bounds != actual.ScreenBounds))
                 {
-                    var anchor = previous is { HasNormal: true } ? previous.Camera : live.Session.Camera;
+                    var anchor = previous is { HasNormal: true } ? previous.Camera : hostCamera;
                     if (!TryRebase(placement, actual, anchor, out var rebased)) return new(windowId, MotionOutcome.Unrepresentable);
                     if (TryReplace(live, rebased!))
                     {
@@ -89,14 +92,15 @@ public sealed partial class WindowManagementEngine
                     continue;
                 }
                 // A parked rectangle confirmed by our own move is not the target's world position.
-                var topology = platform.ReadTopology();
-                var monitor = topology.Monitors.OrderByDescending(m => m.IsPrimary)
+                var monitor = hostKey is null ? null : topology.Monitors.FirstOrDefault(m => (m.PersistentId ?? m.RuntimeId) == hostKey);
+                monitor ??= topology.Monitors.OrderByDescending(m => m.IsPrimary)
                     .ThenBy(m => m.Bounds.Left).ThenBy(m => m.Bounds.Top).FirstOrDefault();
                 if (monitor is null) return new(windowId, MotionOutcome.NoMonitors);
-                if (!CameraNavigation.TryCenter(placement, monitor, live.Session.Camera, out var target))
+                if (!CameraNavigation.TryCenter(placement, monitor, hostCamera, out var target))
                     return new(windowId, MotionOutcome.Unrepresentable, "The target cannot be safely centered in the current work area.");
                 if (!CanManage(controller.Snapshot)) return new(windowId, MotionOutcome.Blocked);
-                if (!controller.Dispatch(new NavigateCamera(live.Version, live.Session.Workspace.Id, windowId, target!)).Applied) continue;
+                var monitorKey = monitor.PersistentId ?? monitor.RuntimeId;
+                if (!controller.Dispatch(new NavigateCamera(live.Version, live.Session.Workspace.Id, windowId, target!, monitorKey)).Applied) continue;
                 var accepted = new MotionResult(windowId, MotionOutcome.Applied, "Camera target accepted.");
                 Publish(CurrentState(), [accepted]); return accepted;
             }

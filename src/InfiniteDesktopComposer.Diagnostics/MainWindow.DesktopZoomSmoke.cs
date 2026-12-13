@@ -45,8 +45,8 @@ public partial class MainWindow
         await OverviewIdleAsync();
         var after = _controller.Snapshot;
         var navigatedGeometry = ReadOwnedGeometry(ready);
-        if (_overviewWindow is not null || after.Mode != ComposerMode.Normal || after.Session.Camera.Zoom != 1
-            || after.Session.Camera.Position == before.Session.Camera.Position
+        if (_overviewWindow is not null || after.Mode != ComposerMode.Normal || after.Session.Camera.Fallback.Zoom != 1
+            || after.Session.Camera.Fallback.Position == before.Session.Camera.Fallback.Position
             || !after.Session.Windows.Select(window => window.Bounds).SequenceEqual(before.Session.Windows.Select(window => window.Bounds))
             || navigatedGeometry[pinnedIndex] != pinnedGeometry[pinnedIndex]
             || navigatedGeometry.Zip(pinnedGeometry).Any(pair => pair.First.Width != pair.Second.Width || pair.First.Height != pair.Second.Height))

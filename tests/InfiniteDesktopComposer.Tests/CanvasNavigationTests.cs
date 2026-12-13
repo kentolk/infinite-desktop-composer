@@ -149,13 +149,13 @@ public class CanvasNavigationTests
             if (snapshot.LastCancellation != InputCancelReason.NewOperation || snapshot.Version != 1) return;
             if (newer == "gesture") ManagementTests.Pan(f.Controller, 10);
             else if (newer == "cancel") f.Controller.Dispatch(new CancelInput(InputCancelReason.Escape));
-            else if (newer == "workspace") f.Controller.Dispatch(new SwitchWorkspace(new(new(Guid.NewGuid(), "new"), new(new(200, 300), 1), [])));
+            else if (newer == "workspace") f.Controller.Dispatch(new SwitchWorkspace(new(new(Guid.NewGuid(), "new"), new CameraState(new(200, 300), 1), [])));
             else f.Engine.RequestRecovery();
         };
-        var result = await Navigate(f.Engine, workspace, new(new(500, -400), 1));
+        var result = await Navigate(f.Engine, workspace, new CameraState(new(500, -400), 1));
         Assert.Equal(newer == "recovery" ? MotionOutcome.Blocked : MotionOutcome.Cancelled, result.Outcome);
         Assert.NotEqual(new CameraState(new(500, -400), 1), f.Controller.Snapshot.Session.Camera);
-        Assert.Equal(newer == "gesture" ? 10 : newer == "workspace" ? 200 : 0, f.Controller.Snapshot.Session.Camera.Position.X);
+        Assert.Equal(newer == "gesture" ? 10 : newer == "workspace" ? 200 : 0, f.Controller.Snapshot.Session.Camera.Fallback.Position.X);
     }
 
     [Theory]
@@ -171,9 +171,9 @@ public class CanvasNavigationTests
         await f.Platform.MoveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         try
         {
-            var navigation = Navigate(f.Engine, workspace, new(new(500, -400), 1));
+            var navigation = Navigate(f.Engine, workspace, new CameraState(new(500, -400), 1));
             if (newer == "gesture") ManagementTests.Pan(f.Controller, 10);
-            else if (newer == "workspace") f.Controller.Dispatch(new SwitchWorkspace(new(new(Guid.NewGuid(), "new"), new(new(200, 300), 1), [])));
+            else if (newer == "workspace") f.Controller.Dispatch(new SwitchWorkspace(new(new(Guid.NewGuid(), "new"), new CameraState(new(200, 300), 1), [])));
             else f.Engine.RequestRecovery();
             var before = f.Controller.Snapshot.Session.Camera;
             f.Platform.MoveRelease.TrySetResult();

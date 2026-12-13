@@ -82,7 +82,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
     public async Task StopDrainsClaimedUpOrFailsOpenAfterBoundedTimeout(bool releaseDuringDrain)
     {
         using var fixture = new ProbeWindow();
-        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Drain probe"), new(new(0, 0), 1), [])));
+        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Drain probe"), new CameraState(new(0, 0), 1), [])));
         await using var pump = new ComposerCommandPump(controller);
         var sink = new ProbeSink(pump);
         await using var source = new WindowsGlobalInputSource(sink);
@@ -127,7 +127,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
     public async Task OwnedForegroundSendInputPansAndPassesOrdinaryAndCtrlAltMiddleToNextHook()
     {
         using var fixture = new ProbeWindow();
-        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Owned input probe"), new(new(100, 200), 1), [])));
+        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Owned input probe"), new CameraState(new(100, 200), 1), [])));
         await using var pump = new ComposerCommandPump(controller);
         var sink = new ProbeSink(pump);
         await using var source = new WindowsGlobalInputSource(sink);
@@ -169,9 +169,9 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
             Assert.InRange(end.Pointer.X - begin.Pointer.X, 24, 26);
             Assert.InRange(end.Pointer.Y - begin.Pointer.Y, 14, 16);
             await WaitUntil(() => controller.Snapshot.Mode == ComposerMode.Normal
-                && controller.Snapshot.Session.Camera.Position.X < 100);
+                && controller.Snapshot.Session.Camera.Fallback.Position.X < 100);
             Assert.Equal(new VirtualPoint(100 - (end.Pointer.X - begin.Pointer.X),
-                200 - (end.Pointer.Y - begin.Pointer.Y)), controller.Snapshot.Session.Camera.Position);
+                200 - (end.Pointer.Y - begin.Pointer.Y)), controller.Snapshot.Session.Camera.Fallback.Position);
 
             fixture.InjectBatch([ProbeWindow.Key(0xA2, false), ProbeWindow.Key(0xA4, false),
                 ProbeWindow.Mouse(0x20), ProbeWindow.Mouse(0x40), ProbeWindow.Key(0xA4, true), ProbeWindow.Key(0xA2, true)]);
@@ -182,7 +182,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
             fixture.InjectBatch([ProbeWindow.Key(0xA2, false), ProbeWindow.Key(0xA4, false), ProbeWindow.Key(0xA0, false),
                 ProbeWindow.Key(0x52, false), ProbeWindow.Key(0x52, true), ProbeWindow.Key(0xA0, true), ProbeWindow.Key(0xA4, true), ProbeWindow.Key(0xA2, true)]);
             await WaitUntil(() => sink.Recoveries == 1 && controller.Snapshot.Mode == ComposerMode.Recovery);
-            output.WriteLine($"Injected route: camera={controller.Snapshot.Session.Camera.Position}; own target ordinary MMB Down/Up=1/1; ordinary+CtrlAlt forwarded Down/Up={fixture.ForwardedDowns}/{fixture.ForwardedUps}; target combined Down/Up={fixture.MiddleDowns}/{fixture.MiddleUps}. CtrlAlt target delivery depends on downstream handlers and is not claimed.");
+            output.WriteLine($"Injected route: camera={controller.Snapshot.Session.Camera.Fallback.Position}; own target ordinary MMB Down/Up=1/1; ordinary+CtrlAlt forwarded Down/Up={fixture.ForwardedDowns}/{fixture.ForwardedUps}; target combined Down/Up={fixture.MiddleDowns}/{fixture.MiddleUps}. CtrlAlt target delivery depends on downstream handlers and is not claimed.");
             output.WriteLine($"Injected Ctrl+Alt+Shift+R recovery callbacks={sink.Recoveries}; controller mode={controller.Snapshot.Mode}.");
         }
         finally { fixture.ReleaseOwnInputAndRestoreCursor(); }
@@ -193,7 +193,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
     public async Task OwnedForegroundPacedDragStartsAutomaticInertiaAndEscapeStopsIt()
     {
         using var fixture = new ProbeWindow();
-        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Paced inertia input probe"), new(new(100, 200), 1), [])));
+        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Paced inertia input probe"), new CameraState(new(100, 200), 1), [])));
         await using var pump = new ComposerCommandPump(controller);
         var sink = new ProbeSink(pump);
         await using var source = new WindowsGlobalInputSource(sink);
@@ -222,9 +222,9 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
             await WaitUntil(() =>
             {
                 var live = controller.Snapshot;
-                return live.Mode == ComposerMode.Inertia && live.Session.Camera.Position.X < dragOnly.X - 1;
+                return live.Mode == ComposerMode.Inertia && live.Session.Camera.Fallback.Position.X < dragOnly.X - 1;
             });
-            var continued = controller.Snapshot.Session.Camera.Position;
+            var continued = controller.Snapshot.Session.Camera.Fallback.Position;
             Assert.True(continued.X < dragOnly.X - 1);
             await WaitUntil(() => fixture.AltReleases == 1);
 
@@ -235,7 +235,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
             Assert.Null(stopped.OperationId);
             await Task.Delay(80, TestContext.Current.CancellationToken);
             Assert.Equal(ComposerMode.Normal, controller.Snapshot.Mode);
-            Assert.Equal(stopped.Session.Camera.Position, controller.Snapshot.Session.Camera.Position);
+            Assert.Equal(stopped.Session.Camera.Fallback.Position, controller.Snapshot.Session.Camera.Fallback.Position);
             Assert.Equal(0, fixture.ForwardedDowns);
             Assert.Equal(0, fixture.ForwardedUps);
 
@@ -243,7 +243,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
             await source.DisposeAsync();
             Assert.False(source.IsRunning);
             await WaitUntil(() => fixture.TestKeysNeutral);
-            output.WriteLine($"Paced native input: capturedDurationMs={capturedDuration}; dragOnly={dragOnly}; automaticInertia={continued}; escaped={stopped.Session.Camera.Position}; stoppedSource={!source.IsRunning}; testKeysNeutral={fixture.TestKeysNeutral}.");
+            output.WriteLine($"Paced native input: capturedDurationMs={capturedDuration}; dragOnly={dragOnly}; automaticInertia={continued}; escaped={stopped.Session.Camera.Fallback.Position}; stoppedSource={!source.IsRunning}; testKeysNeutral={fixture.TestKeysNeutral}.");
         }
         finally { fixture.ReleaseOwnInputAndRestoreCursor(); }
     }
@@ -252,7 +252,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
     public async Task OwnedForegroundDesktopClassifierSeamPansWithoutAltAcrossApplicationSurface()
     {
         using var fixture = new ProbeWindow();
-        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Desktop input probe"), new(new(100, 200), 1), [])));
+        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Desktop input probe"), new CameraState(new(100, 200), 1), [])));
         await using var pump = new ComposerCommandPump(controller);
         var sink = new ProbeSink(pump);
         var classificationCalls = 0;
@@ -287,7 +287,7 @@ public sealed class GlobalInputProbeTests(ITestOutputHelper output)
     public async Task OwnedForegroundWheelSwallowsOnlyAcceptedNeutralDesktopWheel()
     {
         using var fixture = new ProbeWindow();
-        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Desktop wheel input probe"), new(new(0, 0), 1), [])));
+        using var controller = new ComposerController(new(new(new(Guid.NewGuid(), "Desktop wheel input probe"), new CameraState(new(0, 0), 1), [])));
         await using var pump = new ComposerCommandPump(controller);
         var sink = new ProbeSink(pump);
         var accepted = new ConcurrentQueue<DesktopWheelInput>();

@@ -162,6 +162,16 @@ public partial class MainWindow
     private DesktopTopology ReadDesktopTopology() =>
         (_motionPlatform ?? new WindowsWindowMotionPlatform(new(Environment.ProcessId))).ReadPlacementTopology();
 
+    /// <summary>Maps a physical virtual-desktop point to the monitor key that owns it; gaps resolve to null (fallback camera).</summary>
+    private string? ResolveMonitorKey(ScreenPoint pointer)
+    {
+        foreach (var monitor in ReadDesktopTopology().Monitors)
+            if (monitor.Bounds.Left <= pointer.X && pointer.X < monitor.Bounds.Right &&
+                monitor.Bounds.Top <= pointer.Y && pointer.Y < monitor.Bounds.Bottom)
+                return monitor.PersistentId ?? monitor.RuntimeId;
+        return null;
+    }
+
     private DiagnosticOptions DesktopDiagnosticOptions()
     {
         var prefs = _sessions?.Settings.Desktop ?? DesktopPreferences.Default;

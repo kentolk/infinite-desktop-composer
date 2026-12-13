@@ -36,7 +36,7 @@ public sealed partial class WindowManagementEngine
                     observations.TryGetValue(placement.Id, out var previous);
                     if (actual.State != SavedWindowState.Normal) { windows[index] = placement.WithState(actual.State); continue; }
                     if (previous is { State: SavedWindowState.Normal } && previous.Bounds == actual.ScreenBounds) continue;
-                    var anchor = previous is { HasNormal: true } ? previous.Camera : live.Session.Camera;
+                    var anchor = previous is { HasNormal: true } ? previous.Camera : CameraFor(live.Session.Camera, HostKeyOf(actual.ScreenBounds, topology));
                     if (!TryRebase(placement, actual, anchor, out var rebased)) continue;
                     if (placement.PinState is { } pin)
                     {
@@ -124,12 +124,13 @@ public sealed partial class WindowManagementEngine
                     windows[edited.Id] = source.WithState(actual.State);
                     results[edited.Id] = new(edited.Id, MotionOutcome.NonNormal, "Window state changed during Overview."); continue;
                 }
+                var hostCamera = CameraFor(live.Session.Camera, HostKeyOf(actual.ScreenBounds, topology));
                 if (original.Outcome != MotionOutcome.Applied || original.Window is not { State: SavedWindowState.Normal } prior || prior.Identity != actual.Identity || prior.ScreenBounds != actual.ScreenBounds)
                 {
-                    ReconcileOverviewActual(source, actual, live.Session.Camera, windows, acknowledged);
+                    ReconcileOverviewActual(source, actual, hostCamera, windows, acknowledged);
                     results[edited.Id] = new(edited.Id, MotionOutcome.Conflict, "Window changed outside Overview; draft geometry was not applied."); continue;
                 }
-                var projection = WindowProjector.Project(edited, live.Session.Camera, topology);
+                var projection = WindowProjector.Project(edited, hostCamera, topology);
                 if (projection.Status == WindowProjectionStatus.NoMonitors)
                 { results[edited.Id] = new(edited.Id, MotionOutcome.NoMonitors); continue; }
                 if (projection.Bounds is not { } bounds)
@@ -156,10 +157,11 @@ public sealed partial class WindowManagementEngine
                 {
                     var ack = native.FirstOrDefault(r => r.WindowId == move.WindowId) ?? new(move.WindowId, MotionOutcome.NativeFailure, "Missing native acknowledgment.");
                     var actual = platform.Observe(move.Identity);
+                    var hostCamera = CameraFor(live.Session.Camera, actual.Window is { } aw ? HostKeyOf(aw.ScreenBounds, topology) : null);
                     if (ack.Outcome == MotionOutcome.Applied && actual is { Outcome: MotionOutcome.Applied, Window: { State: SavedWindowState.Normal } found } && found.ScreenBounds == move.Target)
                     {
                         windows[move.WindowId] = desired[move.WindowId];
-                        acknowledged[move.WindowId] = new(found.ScreenBounds, live.Session.Camera, SavedWindowState.Normal, true);
+                        acknowledged[move.WindowId] = new(found.ScreenBounds, hostCamera, SavedWindowState.Normal, true);
                     }
                     else
                     {
@@ -176,9 +178,9 @@ public sealed partial class WindowManagementEngine
                                 var targetWorld = desired[move.WindowId];
                                 windows[move.WindowId] = targetWorld.Move(new(targetWorld.Bounds.Position,
                                     new(observed.ScreenBounds.Width, observed.ScreenBounds.Height)));
-                                acknowledged[move.WindowId] = new(observed.ScreenBounds, live.Session.Camera, SavedWindowState.Normal, true);
+                                acknowledged[move.WindowId] = new(observed.ScreenBounds, hostCamera, SavedWindowState.Normal, true);
                             }
-                            else ReconcileOverviewActual(windows[move.WindowId], observed, live.Session.Camera, windows, acknowledged);
+                            else ReconcileOverviewActual(windows[move.WindowId], observed, hostCamera, windows, acknowledged);
                         }
                     }
                     results[move.WindowId] = ack;

@@ -25,8 +25,8 @@ public sealed class OverviewEditorGeometryTests
     public void Camera_only_draft_is_clean_but_bounds_edit_is_dirty_without_mutating_source()
     {
         var id = Guid.NewGuid(); var workspace = new WorkspaceIdentity(Guid.NewGuid(), "test");
-        var source = new WorkspaceSession(workspace, new(new(100, 200), 1), [new(id, workspace.Id, new("test"), new(new(0, 0), new(100, 100)))]);
-        var draft = new OverviewDraft(source).WithCamera(new(new(-1000, 500), .2));
+        var source = new WorkspaceSession(workspace, new CameraState(new(100, 200), 1), [new(id, workspace.Id, new("test"), new(new(0, 0), new(100, 100)))]);
+        var draft = new OverviewDraft(source).WithCamera(new CameraState(new(-1000, 500), .2));
         Assert.False(OverviewEditorGeometry.HasChanges(draft));
         Assert.True(OverviewEditorGeometry.HasChanges(draft.WithWindowBounds(id, new(new(20, 30), new(100, 100)))));
         Assert.Equal(new VirtualPoint(0, 0), source.Windows[0].Bounds.Position);

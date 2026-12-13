@@ -38,9 +38,9 @@ public sealed class PlacementAndWorkspaceTests
 
         Assert.Equal(Bounds, movedCamera.Windows[0].Bounds);
         Assert.Equal(new ScreenPoint(10, 20), movedCamera.Windows[0].PinState!.Position);
-        Assert.Equal(-500, secondSession.Camera.Position.X);
+        Assert.Equal(-500, secondSession.Camera.Fallback.Position.X);
         Assert.Null(secondSession.Windows[0].PinState);
-        Assert.Equal(0, firstSession.Camera.Position.X);
+        Assert.Equal(0, firstSession.Camera.Fallback.Position.X);
     }
 
     [Fact]
@@ -109,9 +109,9 @@ public sealed class PlacementAndWorkspaceTests
         Assert.Equal(Bounds, session.Windows[0].Bounds);
         Assert.Equal(Bounds, draft.Layout.Windows[0].Bounds);
         Assert.Equal(editedBounds, edited.Layout.Windows[0].Bounds);
-        Assert.Equal(1, session.Camera.Zoom);
-        Assert.Equal(1, draft.Layout.Camera.Zoom);
-        Assert.Equal(0.25, edited.Layout.Camera.Zoom);
+        Assert.Equal(1, session.Camera.Fallback.Zoom);
+        Assert.Equal(1, draft.Layout.Camera.Fallback.Zoom);
+        Assert.Equal(0.25, edited.Layout.Camera.Fallback.Zoom);
         Assert.Same(session, edited.Source);
     }
 

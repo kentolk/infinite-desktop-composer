@@ -180,7 +180,7 @@ public sealed class OverviewMovementTests
         {
             var server = await MovementTests.Server.Start();
             Assert.True(MovementNativeMethods.SetWindowPos((nint)server.Selections[0].HandleValue, 0, 1000, 500, 520, 320, MovementNativeMethods.MoveFlags));
-            var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Owned phase 8 Overview"), new(new(0, 0), 1), []));
+            var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Owned phase 8 Overview"), new CameraState(new(0, 0), 1), []));
             var controller = new ComposerController(store);
             var platform = new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId));
             var path = Path.Combine(server.Directory, "overview-recovery.json");

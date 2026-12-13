@@ -5,7 +5,7 @@ namespace InfiniteDesktopComposer.Tests;
 
 public sealed class ControlPumpAdmissionTests
 {
-    private static ComposerStateStore Store() => new(new(new(Guid.NewGuid(), "Admission"), new(new(0, 0), 1), []));
+    private static ComposerStateStore Store() => new(new(new(Guid.NewGuid(), "Admission"), new CameraState(new(0, 0), 1), []));
 
     [Theory]
     [InlineData(ComposerMode.Recovery)]

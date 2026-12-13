@@ -3,7 +3,7 @@ namespace InfiniteDesktopComposer.Domain;
 /// <summary>Immutable snapshot; a window is accepted only in the workspace named by its WorkspaceId.</summary>
 public sealed class WorkspaceSession
 {
-    public WorkspaceSession(WorkspaceIdentity workspace, CameraState camera, IEnumerable<WindowPlacement> windows,
+    public WorkspaceSession(WorkspaceIdentity workspace, PerMonitorCamera camera, IEnumerable<WindowPlacement> windows,
         ComposerMode mode = ComposerMode.Normal)
     {
         ArgumentNullException.ThrowIfNull(workspace);
@@ -25,11 +25,16 @@ public sealed class WorkspaceSession
     }
 
     public WorkspaceIdentity Workspace { get; }
-    public CameraState Camera { get; }
+    public PerMonitorCamera Camera { get; }
     public ComposerMode Mode { get; }
     public IReadOnlyList<WindowPlacement> Windows { get; }
 
-    public WorkspaceSession WithCamera(CameraState camera) => new(Workspace, camera, Windows, Mode);
+    public WorkspaceSession WithCamera(PerMonitorCamera camera) => new(Workspace, camera, Windows, Mode);
+
+    /// <summary>Replaces one monitor's camera; a null key replaces the fallback used by untracked monitors.</summary>
+    public WorkspaceSession WithMonitorCamera(string? monitorKey, CameraState camera) =>
+        new(Workspace, monitorKey is null ? Camera.WithFallback(camera) : Camera.With(monitorKey, camera), Windows, Mode);
+
     public WorkspaceSession WithMode(ComposerMode mode) => new(Workspace, Camera, Windows, mode);
 
     /// <summary>Replaces an existing window without changing its identity or allowing cross-workspace insertion.</summary>

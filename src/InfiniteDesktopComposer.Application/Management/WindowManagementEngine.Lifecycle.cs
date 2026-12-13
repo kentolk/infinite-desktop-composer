@@ -121,18 +121,19 @@ public sealed partial class WindowManagementEngine
     {
         skipWindow = false;
         if (topology.Monitors.Count == 0) return false; // An incomplete topology read is not proof of disconnection.
+        var hostCamera = CameraFor(live.Session.Camera, HostKeyOf(actual.ScreenBounds, topology));
         if (placement.PinState is { } pin)
         {
             if (monitorRecapture.Contains(placement.Id))
             {
                 // Fresh external geometry supersedes an old anchor even when device IDs were temporarily unknown.
                 if (actual.State != SavedWindowState.Normal || !MonitorPinGeometry.TryCapture(actual.ScreenBounds, topology, out var fresh)) return false;
-                if (!TryRebase(placement, actual, live.Session.Camera, out var reanchored)) return false;
+                if (!TryRebase(placement, actual, hostCamera, out var reanchored)) return false;
                 reanchored = reanchored!.Pin(new(new(actual.ScreenBounds.Left, actual.ScreenBounds.Top), fresh!.MonitorId));
                 if (Volatile.Read(ref epoch) == expectedEpoch && TryReplace(live, reanchored))
                 {
                     monitorRecapture.Remove(placement.Id); monitorPins[placement.Id] = fresh;
-                    observations[placement.Id] = new(actual.ScreenBounds, live.Session.Camera, SavedWindowState.Normal, true);
+                    observations[placement.Id] = new(actual.ScreenBounds, hostCamera, SavedWindowState.Normal, true);
                     Publish(CurrentState(), []);
                 }
                 return true;
@@ -149,17 +150,17 @@ public sealed partial class WindowManagementEngine
                 WindowPlacement? free;
                 if (actual.State == SavedWindowState.Normal)
                 {
-                    if (!TryRebase(placement, actual, live.Session.Camera, out free))
+                    if (!TryRebase(placement, actual, hostCamera, out free))
                     { results.Add(new(placement.Id, MotionOutcome.Unrepresentable)); skipWindow = true; return false; }
                 }
-                else if (!WindowPinningGeometry.TryUnpin(placement, live.Session.Camera, out free))
+                else if (!WindowPinningGeometry.TryUnpin(placement, hostCamera, out free))
                 { results.Add(new(placement.Id, MotionOutcome.Unrepresentable)); skipWindow = true; return false; }
                 if (Volatile.Read(ref epoch) == expectedEpoch && TryReplace(live, free!.WithState(actual.State)))
                 {
                     suspendedPins[placement.Id] = anchor; monitorPins.Remove(placement.Id); visiblePending.Add(placement.Id);
                     var old = observations.GetValueOrDefault(placement.Id);
                     observations[placement.Id] = new(actual.State == SavedWindowState.Normal ? actual.ScreenBounds : old?.Bounds ?? actual.ScreenBounds,
-                        live.Session.Camera, actual.State, actual.State == SavedWindowState.Normal || old?.HasNormal == true);
+                        hostCamera, actual.State, actual.State == SavedWindowState.Normal || old?.HasNormal == true);
                     Publish(CurrentState(), []);
                 }
                 return true;
@@ -170,7 +171,7 @@ public sealed partial class WindowManagementEngine
                     target.Width != placement.Bounds.Size.Width || target.Height != placement.Bounds.Size.Height)
                 {
                     if (actual.State != SavedWindowState.Normal) return false;
-                    return MoveMonitorTarget(live, placement, identity, actual, anchor, target, expectedEpoch, false, results, out skipWindow);
+                    return MoveMonitorTarget(live, placement, identity, actual, anchor, target, topology, expectedEpoch, false, results, out skipWindow);
                 }
             }
             return false;
@@ -182,20 +183,21 @@ public sealed partial class WindowManagementEngine
         {
             if (!MonitorPinGeometry.TryResolve(suspended, topology, out var target))
             { results.Add(new(placement.Id, MotionOutcome.Unrepresentable)); skipWindow = true; return false; }
-            return MoveMonitorTarget(live, placement, identity, actual, suspended, target, expectedEpoch, true, results, out skipWindow);
+            return MoveMonitorTarget(live, placement, identity, actual, suspended, target, topology, expectedEpoch, true, results, out skipWindow);
         }
         if (visiblePending.Contains(placement.Id) && MonitorPinGeometry.TryMakeVisible(actual.ScreenBounds, topology, out var visible))
-            return MoveMonitorTarget(live, placement, identity, actual, null, visible, expectedEpoch, false, results, out skipWindow);
+            return MoveMonitorTarget(live, placement, identity, actual, null, visible, topology, expectedEpoch, false, results, out skipWindow);
         return false;
     }
 
     private bool MoveMonitorTarget(ComposerSnapshot live, WindowPlacement placement, NativeWindowIdentity identity,
-        CapturedWindow actual, MonitorPinAnchor? anchor, PixelRect target, long expectedEpoch, bool resume,
+        CapturedWindow actual, MonitorPinAnchor? anchor, PixelRect target, DesktopTopology topology, long expectedEpoch, bool resume,
         List<MotionResult> results, out bool skipWindow)
     {
         skipWindow = true;
         if (!CanManage(controller.Snapshot) || controller.Snapshot.Version != live.Version || Volatile.Read(ref epoch) != expectedEpoch) return false;
-        if (!TryRebase(placement, new(identity, target, actual.Placement, actual.State), live.Session.Camera, out var changed))
+        var hostCamera = CameraFor(live.Session.Camera, HostKeyOf(target, topology));
+        if (!TryRebase(placement, new(identity, target, actual.Placement, actual.State), hostCamera, out var changed))
         { results.Add(new(placement.Id, MotionOutcome.Unrepresentable)); return false; }
         if (anchor is not null) changed = changed!.Pin(new(new(target.Left, target.Top), anchor.MonitorId));
         if (actual.ScreenBounds != target)
@@ -205,12 +207,12 @@ public sealed partial class WindowManagementEngine
             if (ack is not null) results.Add(ack);
             if (ack?.ObservedBounds is { IsUsable: true } observed &&
                 (ack.Outcome == MotionOutcome.Applied && observed == target || ack.Outcome == MotionOutcome.VerificationFailed))
-                observations[placement.Id] = new(observed, live.Session.Camera, SavedWindowState.Normal, true);
+                observations[placement.Id] = new(observed, hostCamera, SavedWindowState.Normal, true);
             if (ack is not { Outcome: MotionOutcome.Applied } || ack.ObservedBounds != target) return false;
         }
         if (Volatile.Read(ref epoch) == expectedEpoch && TryReplace(live, changed!))
         {
-            observations[placement.Id] = new(target, live.Session.Camera, SavedWindowState.Normal, true);
+            observations[placement.Id] = new(target, hostCamera, SavedWindowState.Normal, true);
             visiblePending.Remove(placement.Id);
             if (resume) suspendedPins.Remove(placement.Id);
             if (anchor is not null) monitorPins[placement.Id] = anchor;

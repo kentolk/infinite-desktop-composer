@@ -177,7 +177,7 @@ public class LifecycleManagementTests
         var original = f.Original;
         await f.Engine.SetPinnedAsync(original.WindowId, true, Token);
         f.Platform.Topology = Topology(false); await f.Notify();
-        var target = new WorkspaceSession(new(Guid.NewGuid(), "target"), new(new(1000, 500), 1), []);
+        var target = new WorkspaceSession(new(Guid.NewGuid(), "target"), new CameraState(new(1000, 500), 1), []);
         Assert.True((await f.Engine.SwitchWorkspaceAsync(target, Token)).Applied);
         Assert.Equal(target.Workspace, f.Controller.Snapshot.Session.Workspace);
         Assert.Empty(f.Journal.Document!.PendingEntries); Assert.Empty(f.Engine.Snapshot.SuspendedPins);
@@ -275,7 +275,7 @@ public class LifecycleManagementTests
         var log = new List<string>(); var store = ManagementTests.Store(); using var controller = new ComposerController(store);
         var platform = new ManagementTests.Platform(log) { LifetimeClosed = true, RestoreOutcome = MotionOutcome.NotFound };
         var journal = new ManagementTests.Journal(log) { Document = new(1, Guid.NewGuid(), store.Snapshot.Session.Workspace.Id,
-            DateTimeOffset.UtcNow, store.Snapshot.Session.Camera,
+            DateTimeOffset.UtcNow, store.Snapshot.Session.Camera.Fallback,
             [new(Guid.NewGuid(), platform.Identity, platform.Bounds, new(0, 1, 0, 0, 0, 0, platform.Bounds), SavedWindowState.Normal)]) };
         await using var engine = new WindowManagementEngine(controller, store, platform, journal);
         await engine.InitializeAsync(Token);

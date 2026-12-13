@@ -5,7 +5,7 @@ namespace InfiniteDesktopComposer.Tests;
 
 public class InertiaControllerTests
 {
-    internal static ComposerStateStore Store() => new(new(new(Guid.NewGuid(), "inertia tests"), new(new(0, 0), 1), []));
+    internal static ComposerStateStore Store() => new(new(new(Guid.NewGuid(), "inertia tests"), new CameraState(new(0, 0), 1), []));
 
     internal static Guid Fling(ComposerController controller, double start = 1000)
     {
@@ -21,13 +21,13 @@ public class InertiaControllerTests
     public void TimedEndAtomicallyAppliesFinalPointerAndStartsFreshInertiaIdentity()
     {
         using var controller = new ComposerController(Store()); var gesture = Fling(controller);
-        Assert.Equal(new VirtualPoint(-60, 0), controller.Snapshot.Session.Camera.Position);
+        Assert.Equal(new VirtualPoint(-60, 0), controller.Snapshot.Session.Camera.Fallback.Position);
         Assert.Equal(ComposerMode.Inertia, controller.Snapshot.Mode);
         Assert.NotEqual(gesture, controller.Snapshot.OperationId); Assert.NotNull(controller.Snapshot.OperationId);
         var id = controller.Snapshot.OperationId!.Value;
         Assert.True(controller.Dispatch(new TickInertia(id, 1076)).Applied);
-        Assert.InRange(controller.Snapshot.Session.Camera.Position.X, -76, -74);
-        Assert.Equal(0, controller.Snapshot.Session.Camera.Position.Y);
+        Assert.InRange(controller.Snapshot.Session.Camera.Fallback.Position.X, -76, -74);
+        Assert.Equal(0, controller.Snapshot.Session.Camera.Fallback.Position.Y);
     }
 
     [Fact]
@@ -55,7 +55,7 @@ public class InertiaControllerTests
         ComposerCommand command = action switch
         {
             "recovery" => new RequestRecovery(),
-            "workspace" => new SwitchWorkspace(new(new(Guid.NewGuid(), "other"), new(new(200, 300), 1), [])),
+            "workspace" => new SwitchWorkspace(new(new(Guid.NewGuid(), "other"), new CameraState(new(200, 300), 1), [])),
             "new-pan" => new BeginPan(Guid.NewGuid(), new(20, 20), 1080),
             _ => new CancelInput(InputCancelReason.Escape)
         };
@@ -74,9 +74,9 @@ public class InertiaControllerTests
         var a = slow.Snapshot.OperationId!.Value; var b = fast.Snapshot.OperationId!.Value;
         for (var i = 1; i <= 60; i++) slow.Dispatch(new TickInertia(a, 1060 + i * (1000d / 60)));
         for (var i = 1; i <= 240; i++) fast.Dispatch(new TickInertia(b, 1060 + i * (1000d / 240)));
-        Assert.Equal(slow.Snapshot.Session.Camera.Position.X, fast.Snapshot.Session.Camera.Position.X, 8);
+        Assert.Equal(slow.Snapshot.Session.Camera.Fallback.Position.X, fast.Snapshot.Session.Camera.Fallback.Position.X, 8);
         Assert.Equal(ComposerMode.Normal, slow.Snapshot.Mode); Assert.Equal(ComposerMode.Normal, fast.Snapshot.Mode);
-        Assert.NotEqual(Math.Round(fast.Snapshot.Session.Camera.Position.X), fast.Snapshot.Session.Camera.Position.X);
+        Assert.NotEqual(Math.Round(fast.Snapshot.Session.Camera.Fallback.Position.X), fast.Snapshot.Session.Camera.Fallback.Position.X);
     }
 
     [Fact]

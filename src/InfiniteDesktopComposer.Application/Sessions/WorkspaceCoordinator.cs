@@ -87,7 +87,7 @@ public sealed partial class WorkspaceCoordinator : IWorkspaceRestoreService, IAs
     public Task<WorkspaceIdentity> CreateWorkspaceAsync(string name, CancellationToken cancellationToken = default) => Serialized(async () =>
     {
         RequireInitialized(); await SaveIntentAsync(cancellationToken).ConfigureAwait(false);
-        var workspace = new WorkspaceIdentity(Guid.NewGuid(), name); var definition = new WorkspaceDefinition(new(workspace, new(new(0, 0), 1), []));
+        var workspace = new WorkspaceIdentity(Guid.NewGuid(), name); var definition = new WorkspaceDefinition(new(workspace, PerMonitorCamera.Default, []));
         Interlocked.Increment(ref suppressSnapshots);
         try
         {

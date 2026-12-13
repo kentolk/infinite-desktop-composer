@@ -27,7 +27,7 @@ public sealed class MovementTests(ITestOutputHelper output)
             $"sampled-{sampledMaximize}-pinned-{pinned}");
         output.WriteLine("Movement trace: " + platform.TracePath);
         platform.Record("FixtureDwmTransitionSetting", new { fixture.TransitionsDisabled, fixture.TransitionHResults, BeforeFirstShow = true });
-        var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Restore regression fixture"), new(new(0, 0), 1), []));
+        var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Restore regression fixture"), new CameraState(new(0, 0), 1), []));
         using var controller = new ComposerController(store);
         var journal = new AtomicFileRecoveryJournal(Path.Combine(fixture.Directory, "restore-regression.json"));
         await using var engine = new WindowManagementEngine(controller, store, platform, journal);
@@ -397,7 +397,7 @@ public sealed class MovementTests(ITestOutputHelper output)
             var saved = (await journal.ReadAsync(TestContext.Current.CancellationToken)).Document!;
             Assert.Equal(2, saved.PendingEntries.Count);
             var platform = new WindowsWindowMotionPlatform(new DiagnosticOptions(Environment.ProcessId));
-            var store = new ComposerStateStore(new(new(saved.WorkspaceId, "Recovered fixture"), new(new(0, 0), 1), []));
+            var store = new ComposerStateStore(new(new(saved.WorkspaceId, "Recovered fixture"), new CameraState(new(0, 0), 1), []));
             using var controller = new ComposerController(store);
             await using var engine = new WindowManagementEngine(controller, store, platform, journal);
             await engine.InitializeAsync(TestContext.Current.CancellationToken);
@@ -418,7 +418,7 @@ public sealed class MovementTests(ITestOutputHelper output)
 
     private static PixelRect Shift(PixelRect rect, int x, int y) => new(rect.Left + x, rect.Top + y, rect.Right + x, rect.Bottom + y);
     private static RecoveryEntry Entry(CapturedWindow window) => new(Guid.NewGuid(), window.Identity, window.ScreenBounds, window.Placement, window.State);
-    private static RecoveryDocument Document() => new(1, Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, new(new(10, -20), 1),
+    private static RecoveryDocument Document() => new(1, Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, new CameraState(new(10, -20), 1),
         [new(Guid.NewGuid(), new(Guid.NewGuid(), 1234, 99, 123456, 1, @"C:\fixture.exe", "Fixture"), new(1, 2, 501, 402), new(0, 1, -1, -1, -1, -1, new(1, 2, 501, 402)), SavedWindowState.Normal)]);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool ShowWindow(nint window, int command);

@@ -30,7 +30,7 @@ public partial class MainWindow
 
     private void InitializeControl()
     {
-        _controller = new ComposerController(_store);
+        _controller = new ComposerController(_store, ResolveMonitorKey);
         _pump = new ComposerCommandPump(_controller, enableAutomaticInertia: !_options.SmokeTest);
         _commandSink = new RecoveryCommandSink(_pump, () => { _sessions?.CancelRestore(); _management?.RequestRecovery(); }, SignalManagedRecovery);
         _input = new WindowsGlobalInputSource(_commandSink, TryQueueDesktopWheel);
@@ -72,7 +72,7 @@ public partial class MainWindow
         if (_closed || snapshot.Version <= _lastRenderedVersion)
             return;
         _lastRenderedVersion = snapshot.Version;
-        var camera = snapshot.Session.Camera;
+        var camera = snapshot.Session.Camera.Fallback;
         ControlStateText.Text = string.Create(CultureInfo.InvariantCulture,
             $"Режим: {snapshot.Mode} · Камера: {camera.Position.X:0.##}, {camera.Position.Y:0.##} · Масштаб: {camera.Zoom:0.##} · Отмена: {snapshot.LastCancellation?.ToString() ?? "—"}");
         RenderGeometry(camera);
@@ -244,9 +244,9 @@ public partial class MainWindow
             await ObserveCommandAsync(new BeginPan(gesture, new ScreenPoint(100, 200)),
                 snapshot => snapshot.Mode == ComposerMode.Panning, "begin", observations);
             await ObserveCommandAsync(new MovePan(gesture, new ScreenPoint(120, 230)),
-                snapshot => snapshot.Session.Camera.Position == new VirtualPoint(-20, -30), "move", observations);
+                snapshot => snapshot.Session.Camera.Fallback.Position == new VirtualPoint(-20, -30), "move", observations);
             await ObserveCommandAsync(new EndPan(gesture, new ScreenPoint(150, 260)),
-                snapshot => snapshot.Mode == ComposerMode.Normal && snapshot.Session.Camera.Position == new VirtualPoint(-50, -60), "end-final-absolute", observations);
+                snapshot => snapshot.Mode == ComposerMode.Normal && snapshot.Session.Camera.Fallback.Position == new VirtualPoint(-50, -60), "end-final-absolute", observations);
             await ObserveCommandAsync(new EnterOverview(), snapshot => snapshot.Mode == ComposerMode.Overview && snapshot.Draft is not null,
                 "overview", observations);
             await ObserveSignalAsync(() => _pump.RequestCancel(InputCancelReason.User),
@@ -261,7 +261,7 @@ public partial class MainWindow
             await ObserveCommandAsync(new CompleteRecovery(), snapshot => snapshot.Mode == ComposerMode.Normal,
                 "complete-state-only-recovery", observations);
             var coalescing = await RunRenderCoalescingSmokeAsync();
-            passed = tokenCancelled && coalescing.Passed && !_input.IsRunning && _store.Snapshot.Session.Camera.Position == new VirtualPoint(-50, -60);
+            passed = tokenCancelled && coalescing.Passed && !_input.IsRunning && _store.Snapshot.Session.Camera.Fallback.Position == new VirtualPoint(-50, -60);
             _controlSmoke = new ControlSmokeEvidence(passed, tokenCancelled, _input.IsRunning, observations, null, coalescing);
         }
         catch (Exception exception) { error = exception.GetType().Name; }
@@ -290,7 +290,7 @@ public partial class MainWindow
             post();
             var snapshot = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5), _lifetime.Token);
             observations?.Add(new ControlObservation(step, snapshot.Version, snapshot.Mode.ToString(),
-                snapshot.Session.Camera.Position.X, snapshot.Session.Camera.Position.Y, snapshot.Session.Camera.Zoom,
+                snapshot.Session.Camera.Fallback.Position.X, snapshot.Session.Camera.Fallback.Position.Y, snapshot.Session.Camera.Fallback.Zoom,
                 snapshot.LastCancellation?.ToString(), snapshot.Draft is not null));
         }
         finally { _store.Changed -= Observe; }
@@ -334,14 +334,14 @@ public partial class MainWindow
             {
                 var expected = new VirtualPoint(-50 - index, -60 - index * 2);
                 await ObserveCommandAsync(new MovePan(gesture, new ScreenPoint(index, index * 2)),
-                    snapshot => snapshot.Session.Camera.Position == expected, "stress-move", null);
+                    snapshot => snapshot.Session.Camera.Fallback.Position == expected, "stress-move", null);
             }
         }
         finally { _store.Changed -= Observe; }
         var delayedVersion = _store.Snapshot.Version;
         var boundedBeforeDrain = scheduled == 1 && pendingUiActions.Count == 1 && rendered == 0;
         await ObserveCommandAsync(new EndPan(gesture, new ScreenPoint(0, 0)),
-            snapshot => snapshot.Mode == ComposerMode.Normal && snapshot.Session.Camera.Position == new VirtualPoint(-50, -60),
+            snapshot => snapshot.Mode == ComposerMode.Normal && snapshot.Session.Camera.Fallback.Position == new VirtualPoint(-50, -60),
             "stress-end", null);
         var latest = _store.Snapshot;
         publishDuringDrain = latest;

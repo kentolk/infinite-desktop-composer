@@ -208,7 +208,7 @@ public sealed class LifecycleManagementNativeTests
         public static async Task<Fixture> Create(PixelRect? initial = null, DesktopTopology? topology = null)
         {
             var server = await OwnedServer.Start();
-            var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Lifecycle native fixture"), new(new(0, 0), 1), []));
+            var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Lifecycle native fixture"), new CameraState(new(0, 0), 1), []));
             var controller = new ComposerController(store);
             var platform = new TopologyPlatform(new WindowsWindowMotionPlatform(new(Environment.ProcessId)), topology);
             var path = Path.Combine(server.Directory, "lifecycle-recovery.json");

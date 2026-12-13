@@ -5,7 +5,7 @@ namespace InfiniteDesktopComposer.Tests;
 
 public sealed class ControlPumpTests
 {
-    private static ComposerStateStore Store() => new(new(new(Guid.NewGuid(), "Pump"), new(new(0, 0), 1), []));
+    private static ComposerStateStore Store() => new(new(new(Guid.NewGuid(), "Pump"), new CameraState(new(0, 0), 1), []));
     private static TaskCompletionSource<ComposerSnapshot> Completion() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     [Fact]
@@ -41,7 +41,7 @@ public sealed class ControlPumpTests
             Assert.True(token.IsCancellationRequested);
             await pump.DisposeAsync();
             Assert.Equal(ComposerMode.Normal, controller.Snapshot.Mode);
-            Assert.Equal(new VirtualPoint(0, 0), controller.Snapshot.Session.Camera.Position);
+            Assert.Equal(new VirtualPoint(0, 0), controller.Snapshot.Session.Camera.Fallback.Position);
         }
         finally { release.Set(); }
     }
@@ -80,7 +80,7 @@ public sealed class ControlPumpTests
             Assert.True(token.IsCancellationRequested);
             await pump.DisposeAsync();
             Assert.Equal(ComposerMode.Recovery, controller.Snapshot.Mode);
-            Assert.Equal(new VirtualPoint(0, 0), controller.Snapshot.Session.Camera.Position);
+            Assert.Equal(new VirtualPoint(0, 0), controller.Snapshot.Session.Camera.Fallback.Position);
         }
         finally { release.Set(); }
     }

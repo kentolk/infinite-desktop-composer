@@ -33,12 +33,12 @@ public partial class MainWindow
                 new ProjectionMonitor("fixture-right", new ScreenRect(new ScreenPoint(0,0), new ScreenSize(1200,800)), new ScreenRect(new ScreenPoint(0,0), new ScreenSize(1200,760)), dpi: new CoordinateDpi(96,96))]);
             var placement = Fixture(40, 40);
             var original = placement.Bounds;
-            var before = WindowProjector.Project(placement, _store.Snapshot.Session.Camera, topology);
+            var before = WindowProjector.Project(placement, _store.Snapshot.Session.Camera.Fallback, topology);
             var gesture = Guid.NewGuid();
             await ObserveCommandAsync(new BeginPan(gesture, new ScreenPoint(0, 0)), s => s.Mode == ComposerMode.Panning, "geometry-begin", null);
-            await ObserveCommandAsync(new MovePan(gesture, new ScreenPoint(200, 0)), s => s.Session.Camera.Position.X == -200, "geometry-move", null);
-            await ObserveCommandAsync(new EndPan(gesture, new ScreenPoint(200, 0)), s => s.Mode == ComposerMode.Normal && s.Session.Camera.Position.X == -200, "geometry-end", null);
-            var camera = _store.Snapshot.Session.Camera;
+            await ObserveCommandAsync(new MovePan(gesture, new ScreenPoint(200, 0)), s => s.Session.Camera.Fallback.Position.X == -200, "geometry-move", null);
+            await ObserveCommandAsync(new EndPan(gesture, new ScreenPoint(200, 0)), s => s.Mode == ComposerMode.Normal && s.Session.Camera.Fallback.Position.X == -200, "geometry-end", null);
+            var camera = _store.Snapshot.Session.Camera.Fallback;
             var after = WindowProjector.Project(placement, camera, topology);
             var pinOk = WindowPinningGeometry.TryPin(placement, camera, "fixture-persistent", out var pinned);
             var movedCamera = new CameraState(new VirtualPoint(500, 25), 2);

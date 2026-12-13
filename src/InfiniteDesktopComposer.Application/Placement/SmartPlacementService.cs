@@ -28,7 +28,7 @@ public sealed class SmartPlacementService : ISmartPlacementService
     public SmartPlacementEvaluation EvaluateDetailed(WorkspaceSession session, VirtualSize requestedSize)
     {
         ArgumentNullException.ThrowIfNull(session); ArgumentNullException.ThrowIfNull(requestedSize);
-        var normalCamera = new CameraState(session.Camera.Position, 1);
+        var normalCamera = new CameraState(session.Camera.Fallback.Position, 1);
         var obstacles = new List<ScreenRect>();
         foreach (var placement in session.Windows.Where(window => window.State != SavedWindowState.Minimized))
         {

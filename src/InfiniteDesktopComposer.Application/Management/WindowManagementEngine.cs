@@ -17,6 +17,22 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
     private readonly Dictionary<Guid, NativeWindowIdentity> bindings = [];
     private sealed record Observation(PixelRect Bounds, CameraState Camera, SavedWindowState State, bool HasNormal);
     private readonly Dictionary<Guid, Observation> observations = [];
+
+    /// <summary>The stable identity of the monitor that best contains a virtual-plane rectangle.</summary>
+    private static string? HostKeyOf(PixelRect bounds, DesktopTopology topology)
+    {
+        string? best = null; var bestArea = 0.0; var bestPrimary = false;
+        foreach (var monitor in topology.Monitors)
+        {
+            var area = Math.Max(0, Math.Min(bounds.Right, monitor.Bounds.Right) - Math.Max(bounds.Left, monitor.Bounds.Left)) *
+                Math.Max(0, Math.Min(bounds.Bottom, monitor.Bounds.Bottom) - Math.Max(bounds.Top, monitor.Bounds.Top));
+            if (area > bestArea || area == bestArea && monitor.IsPrimary && !bestPrimary)
+            { bestArea = area; best = monitor.PersistentId ?? monitor.RuntimeId; bestPrimary = monitor.IsPrimary; }
+        }
+        return best;
+    }
+    private static CameraState CameraFor(PerMonitorCamera cameras, string? monitorKey) =>
+        monitorKey is null ? cameras.Fallback : cameras[monitorKey];
     private RecoveryDocument? document;
     private bool initialized, startup, startupConfirmed, journalBlocked, unreadable, closed;
     private int recovery;
@@ -103,7 +119,7 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                 captured.Add((Guid.NewGuid(), capture.Window));
             }
             if (captured.Count == 0) { Publish(CurrentState(), results); return results.AsReadOnly(); }
-            var original = document is { PendingEntries.Count: > 0 } ? document : new RecoveryDocument(1, Guid.NewGuid(), workspace, DateTimeOffset.UtcNow, live.Session.Camera, []);
+            var original = document is { PendingEntries.Count: > 0 } ? document : new RecoveryDocument(1, Guid.NewGuid(), workspace, DateTimeOffset.UtcNow, live.Session.Camera.Fallback, []);
             var updated = CopyDocument(original, original.PendingEntries.Concat(captured.Select(c => new RecoveryEntry(c.Id, c.Window.Identity, c.Window.ScreenBounds, c.Window.Placement, c.Window.State))));
             try { await journal.WriteAsync(updated, cancellationToken).ConfigureAwait(false); }
             catch (Exception ex)
@@ -123,7 +139,7 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                 var additions = new List<WindowPlacement>();
                 foreach (var c in captured)
                 {
-                    if (!TryPlacement(c.Id, workspace, c.Window, live.Session.Camera, out var placement))
+                    if (!TryPlacement(c.Id, workspace, c.Window, live.Session.Camera.Fallback, out var placement))
                     {
                         var failure = new MotionResult(c.Id, MotionOutcome.Unrepresentable, "Actual bounds cannot be represented at the current camera; restore is required.");
                         RequestRecovery(); Publish(ManagementState.RecoveryRequired, [failure]); return [failure];
@@ -133,7 +149,7 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                 var windows = live.Session.Windows.Concat(additions).ToArray();
                 if (controller.Dispatch(new ReplaceManagedWindows(live.Version, workspace, windows)).Applied)
                 {
-                    foreach (var c in captured) observations[c.Id] = new(c.Window.ScreenBounds, live.Session.Camera, c.Window.State, c.Window.State == SavedWindowState.Normal);
+                    foreach (var c in captured) observations[c.Id] = new(c.Window.ScreenBounds, live.Session.Camera.Fallback, c.Window.State, c.Window.State == SavedWindowState.Normal);
                     break;
                 }
             }
@@ -170,23 +186,31 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                 WindowPlacement? changed;
                 CapturedWindow? pinnedObservation = null;
                 MonitorPinAnchor? pinnedAnchor = null;
+                var topology = platform.ReadTopology();
+                CameraState hostCamera;
                 if (pinned)
                 {
                     var observed = platform.Observe(identity);
                     if (observed.Outcome != MotionOutcome.Applied || observed.Window is null) return new(windowId, observed.Outcome, observed.Message, observed.NativeError);
                     pinnedObservation = observed.Window;
-                    if (!TryRebase(placement, observed.Window, live.Session.Camera, out var actual)) return new(windowId, MotionOutcome.Unrepresentable);
+                    hostCamera = CameraFor(live.Session.Camera, HostKeyOf(pinnedObservation.ScreenBounds, topology));
+                    if (!TryRebase(placement, observed.Window, hostCamera, out var actual)) return new(windowId, MotionOutcome.Unrepresentable);
                     if (observed.Window.State != SavedWindowState.Normal) return new(windowId, MotionOutcome.NonNormal);
-                    MonitorPinGeometry.TryCapture(observed.Window.ScreenBounds, platform.ReadTopology(), out pinnedAnchor);
-                    if (!WindowPinningGeometry.TryPin(actual!, live.Session.Camera, pinnedAnchor?.MonitorId, out changed)) return new(windowId, MotionOutcome.Unrepresentable);
+                    MonitorPinGeometry.TryCapture(pinnedObservation.ScreenBounds, topology, out pinnedAnchor);
+                    if (!WindowPinningGeometry.TryPin(actual!, hostCamera, pinnedAnchor?.MonitorId, out changed)) return new(windowId, MotionOutcome.Unrepresentable);
                 }
-                else if (!WindowPinningGeometry.TryUnpin(placement, live.Session.Camera, out changed)) return new(windowId, MotionOutcome.Unrepresentable);
+                else
+                {
+                    var pinKey = placement.PinState is { } pin ? topology.Monitors.FirstOrDefault(m => m.PersistentId == pin.MonitorId)?.PersistentId ?? pin.MonitorId : null;
+                    hostCamera = CameraFor(live.Session.Camera, pinKey);
+                    if (!WindowPinningGeometry.TryUnpin(placement, hostCamera, out changed)) return new(windowId, MotionOutcome.Unrepresentable);
+                }
                 if (Volatile.Read(ref recovery) != 0) return new(windowId, MotionOutcome.Blocked);
                 if (!controller.Dispatch(new ReplaceManagedWindows(live.Version, live.Session.Workspace.Id, live.Session.Windows.Select(w => w.Id == windowId ? changed! : w).ToArray())).Applied) continue;
                 ForgetMonitorPin(windowId);
                 if (pinnedAnchor is not null) monitorPins[windowId] = pinnedAnchor;
-                if (pinnedObservation is not null) observations[windowId] = new(pinnedObservation.ScreenBounds, live.Session.Camera, pinnedObservation.State, pinnedObservation.State == SavedWindowState.Normal);
-                else if (observations.TryGetValue(windowId, out var previous)) observations[windowId] = previous with { Camera = live.Session.Camera };
+                if (pinnedObservation is not null) observations[windowId] = new(pinnedObservation.ScreenBounds, hostCamera, pinnedObservation.State, pinnedObservation.State == SavedWindowState.Normal);
+                else if (observations.TryGetValue(windowId, out var previous)) observations[windowId] = previous with { Camera = hostCamera };
                 var result = new MotionResult(windowId, MotionOutcome.Applied);
                 Publish(CurrentState(), [result]); return result;
             }
@@ -259,7 +283,7 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
         {
             var live = controller.Snapshot;
             if (live.Mode != ComposerMode.Recovery) { controller.Dispatch(new RequestRecovery()); continue; }
-            var camera = original?.WorkspaceId == live.Session.Workspace.Id ? original.OriginalCamera : live.Session.Camera;
+            var camera = original?.WorkspaceId == live.Session.Workspace.Id ? original.OriginalCamera : live.Session.Camera.Fallback;
             if (controller.Dispatch(new FinishManagedRecovery(live.Version, live.Session.Workspace.Id, camera)).Applied) break;
         }
         startup = false;
@@ -321,6 +345,7 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                         continue;
                     }
                     var actual = observed.Window;
+                    var hostCamera = CameraFor(live.Session.Camera, HostKeyOf(actual.ScreenBounds, topology));
                     observations.TryGetValue(placement.Id, out var previous);
                     if (ReconcileMonitorPin(live, placement, identity, actual, topology, work.Epoch, results, out var skipWindow))
                     { rebasedFrame = true; break; }
@@ -329,11 +354,11 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                     {
                         if (placement.State != actual.State && TryReplace(live, placement.WithState(actual.State)))
                         {
-                            observations[placement.Id] = new(previous?.Bounds ?? actual.ScreenBounds, live.Session.Camera, actual.State, previous?.HasNormal ?? false);
+                            observations[placement.Id] = new(previous?.Bounds ?? actual.ScreenBounds, hostCamera, actual.State, previous?.HasNormal ?? false);
                             Publish(CurrentState(), []);
                             rebasedFrame = true; break;
                         }
-                        confirmed[placement.Id] = new(previous?.Bounds ?? actual.ScreenBounds, live.Session.Camera, actual.State, previous?.HasNormal ?? false);
+                        confirmed[placement.Id] = new(previous?.Bounds ?? actual.ScreenBounds, hostCamera, actual.State, previous?.HasNormal ?? false);
                         results.Add(new(placement.Id, MotionOutcome.NonNormal)); continue;
                     }
                     if (placement.State != SavedWindowState.Normal || previous is not null &&
@@ -341,7 +366,7 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                     {
                         // The first Normal enrollment retains its existing no-jump contract.
                         // Later external geometry uses the last physical anchor, retaining the pending pan.
-                        var anchor = previous is { HasNormal: true } ? previous.Camera : live.Session.Camera;
+                        var anchor = previous is { HasNormal: true } ? previous.Camera : hostCamera;
                         if (!TryRebase(placement, actual, anchor, out var rebased))
                         { results.Add(new(placement.Id, MotionOutcome.Unrepresentable)); continue; }
                         if (placement.PinState is { } pin)
@@ -369,14 +394,14 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                         break;
                     }
                     if (placement.PinState is not null)
-                    { confirmed[placement.Id] = new(actual.ScreenBounds, live.Session.Camera, SavedWindowState.Normal, true); continue; }
-                    var projection = WindowProjector.Project(placement, live.Session.Camera, topology);
+                    { confirmed[placement.Id] = new(actual.ScreenBounds, hostCamera, SavedWindowState.Normal, true); continue; }
+                    var projection = WindowProjector.Project(placement, hostCamera, topology);
                     PixelRect? target = projection.NativeBounds;
                     if (projection.Status == WindowProjectionStatus.NoMonitors) { results.Add(new(placement.Id, MotionOutcome.NoMonitors)); continue; }
                     if (target is null || !Bounded(target.Value)) target = Parking(actual.ScreenBounds, topology);
                     if (target is null) { results.Add(new(placement.Id, MotionOutcome.NoParkingSlot)); continue; }
                     if (target.Value != actual.ScreenBounds) moves.Add(new(placement.Id, identity, target.Value));
-                    else confirmed[placement.Id] = new(actual.ScreenBounds, live.Session.Camera, SavedWindowState.Normal, true);
+                    else confirmed[placement.Id] = new(actual.ScreenBounds, hostCamera, SavedWindowState.Normal, true);
                 }
                 if (rebasedFrame) continue;
                 // Recheck live authority immediately before the synchronous native barrier.
@@ -394,7 +419,7 @@ public sealed partial class WindowManagementEngine : IAsyncDisposable
                         if (ack.ObservedBounds is { IsUsable: true } bounds &&
                             moves.Any(m => m.WindowId == ack.WindowId &&
                                 (ack.Outcome == MotionOutcome.Applied && m.Target == bounds || ack.Outcome == MotionOutcome.VerificationFailed)))
-                            observations[ack.WindowId] = new(bounds, live.Session.Camera, SavedWindowState.Normal, true);
+                            observations[ack.WindowId] = new(bounds, CameraFor(live.Session.Camera, HostKeyOf(bounds, topology)), SavedWindowState.Normal, true);
                 }
                 appliedVersion = live.Version;
                 if (results.Count != 0) Publish(CurrentState(), results);

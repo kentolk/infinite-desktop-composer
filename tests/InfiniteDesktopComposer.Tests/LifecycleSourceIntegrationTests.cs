@@ -28,7 +28,7 @@ public class LifecycleSourceIntegrationTests
         var log = new List<string>(); var store = ManagementTests.Store(); using var controller = new ComposerController(store);
         var source = new Source { FailStart = true }; var platform = new ManagementTests.Platform(log);
         var journal = new ManagementTests.Journal(log) { Document = new(1, Guid.NewGuid(), store.Snapshot.Session.Workspace.Id,
-            DateTimeOffset.UtcNow, store.Snapshot.Session.Camera,
+            DateTimeOffset.UtcNow, store.Snapshot.Session.Camera.Fallback,
             [new(Guid.NewGuid(), platform.Identity, platform.Bounds, new(0, 1, 0, 0, 0, 0, platform.Bounds), Domain.SavedWindowState.Normal)]) };
         await using var engine = new WindowManagementEngine(controller, store, platform, journal, source);
         await engine.InitializeAsync(TestContext.Current.CancellationToken);

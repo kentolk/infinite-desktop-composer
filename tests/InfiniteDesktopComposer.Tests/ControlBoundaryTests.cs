@@ -5,7 +5,7 @@ namespace InfiniteDesktopComposer.Tests;
 
 public sealed class ControlBoundaryTests
 {
-    private static ComposerStateStore Store() => new(new(new(Guid.NewGuid(), "Boundary"), new(new(10, 20), 1), []));
+    private static ComposerStateStore Store() => new(new(new(Guid.NewGuid(), "Boundary"), new CameraState(new(10, 20), 1), []));
 
     [Fact]
     public async Task Cancellation_callback_can_dispatch_on_another_thread_without_a_mutation_lock()

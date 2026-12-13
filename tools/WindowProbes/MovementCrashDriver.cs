@@ -39,7 +39,7 @@ internal static class MovementCrashDriver
                 selections.Add(new(handle, pid, executable, className));
             }
             if (selections.Count != 2) return 3;
-            var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Crash fixture"), new(new(0, 0), 1), []));
+            var store = new ComposerStateStore(new(new(Guid.NewGuid(), "Crash fixture"), new CameraState(new(0, 0), 1), []));
             using var controller = new ComposerController(store);
             var journal = new AtomicFileRecoveryJournal(args[4]);
             await using var engine = new WindowManagementEngine(controller, store, platform, journal);

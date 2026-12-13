@@ -24,7 +24,7 @@ public sealed class SqliteWorkspaceStoreTests
             new(new(-1010.5, 123.25), "monitor-A"), false,
             new(Guid.NewGuid(), @"C:\Apps\fixture.exe", ["", "with spaces", "a\"b", "--literal=$(untouched)"], @"C:\Working Folder", true));
         var second = new WindowPlacement(Guid.NewGuid(), workspace.Id, new("other"), new(new(2500, -400), new(640, 480)), SavedWindowState.Minimized);
-        return new(new(workspace, new(new(12345.75, -987.5), .75), [first, second], ComposerMode.Panning),
+        return new(new(workspace, new CameraState(new(12345.75, -987.5), .75), [first, second], ComposerMode.Panning),
             [new(first.Id, new("monitor-A", new(30, 40, 819, 496)), false), new(second.Id, new("monitor-B", new(200, 100, 840, 580)), true)]);
     }
 
@@ -53,6 +53,54 @@ public sealed class SqliteWorkspaceStoreTests
     }
 
     [Fact]
+    public async Task PerMonitorCamerasRoundtripThroughStoreAndLayouts()
+    {
+        using var temp = new Temp();
+        var workspace = new WorkspaceIdentity(Guid.NewGuid(), "Monitors");
+        var cameras = new PerMonitorCamera(new CameraState(new(10, 20), 1))
+            .With("monitor-A", new CameraState(new(100, 200), 0.75))
+            .With("monitor-B", new CameraState(new(-50.5, 60), 0.5));
+        var definition = new WorkspaceDefinition(new(workspace, cameras, []), []);
+        await using (var store = new SqliteWorkspaceStore(temp.Database))
+        {
+            await store.SaveDefinitionAsync(definition, true, Token);
+            Assert.Equal(cameras, (await store.LoadDefinitionAsync(workspace, Token)).Session.Camera);
+            var layout = new SavedLayout(Guid.NewGuid(), "Per-monitor", definition, DateTimeOffset.Parse("2026-12-13T00:00:00Z"));
+            await store.SaveLayoutAsync(layout, Token);
+            var loaded = await store.GetLayoutAsync(layout.Id, Token);
+            Assert.NotNull(loaded);
+            Assert.Equal(Json(layout), Json(loaded));
+        }
+        await using var reopened = new SqliteWorkspaceStore(temp.Database);
+        Assert.Equal(cameras, (await reopened.LoadDefinitionAsync(workspace, Token)).Session.Camera);
+    }
+
+    [Fact]
+    public async Task LegacyCameraStatePayloadDecodesGracefully()
+    {
+        using var temp = new Temp();
+        var layoutId = Guid.NewGuid(); var workspaceId = Guid.NewGuid();
+        await using (var store = new SqliteWorkspaceStore(temp.Database)) { }
+        const string legacy = """{"Session":{"Workspace":{"Id":"WORKSPACE","Name":"Legacy"},"Camera":{"Position":{"X":1.5,"Y":2.5},"Zoom":0.75},"Windows":[]},"MonitorPins":[]}""";
+        using (var raw = OpenRaw(temp.Database))
+        using (var command = raw.CreateCommand())
+        {
+            command.CommandText = "INSERT INTO Workspaces(Id,Name,CameraX,CameraY,Zoom,UpdatedUtc) VALUES($workspace,'Legacy',0,0,1,'2026-12-13T00:00:00Z');" +
+                "INSERT INTO ManualLayouts(Id,WorkspaceId,Name,Payload,SavedUtc) VALUES($id,$workspace,'Legacy',$payload,'2026-12-13T00:00:00Z');";
+            command.Parameters.AddWithValue("$id", layoutId.ToString("D"));
+            command.Parameters.AddWithValue("$workspace", workspaceId.ToString("D"));
+            command.Parameters.AddWithValue("$payload", legacy.Replace("WORKSPACE", workspaceId.ToString("D")));
+            command.ExecuteNonQuery();
+        }
+        await using var reopened = new SqliteWorkspaceStore(temp.Database);
+        var layout = await reopened.GetLayoutAsync(layoutId, Token);
+        Assert.NotNull(layout);
+        Assert.Equal(new VirtualPoint(1.5, 2.5), layout!.Definition.Session.Camera.Fallback.Position);
+        Assert.Equal(0.75, layout.Definition.Session.Camera.Fallback.Zoom);
+        Assert.Empty(layout.Definition.Session.Camera.Entries);
+    }
+
+    [Fact]
     public async Task MultipleWorkspacesAndNamedLayoutsAreIndependentImmutableSnapshots()
     {
         using var temp = new Temp(); var first = Definition("First"); var second = Definition("Second");
@@ -62,7 +110,7 @@ public sealed class SqliteWorkspaceStoreTests
         Assert.Equal(first.Session.Workspace.Id, (await store.GetLastActiveAsync(Token))!.Workspace.Id);
         var layout = new SavedLayout(Guid.NewGuid(), "Morning layout", first, DateTimeOffset.Parse("2026-10-26T09:20:30+02:00"));
         await store.SaveLayoutAsync(layout, Token);
-        await store.SaveDefinitionAsync(new(first.Session.WithCamera(new(new(0, 0), 1)), first.MonitorPins), false, Token);
+        await store.SaveDefinitionAsync(new(first.Session.WithCamera(new CameraState(new(0, 0), 1)), first.MonitorPins), false, Token);
         Assert.Equal(Json(layout), Json((await store.GetLayoutAsync(layout.Id, Token))!));
         Assert.Single(await store.ListLayoutsAsync(first.Session.Workspace.Id, Token));
         Assert.Empty(await store.ListLayoutsAsync(second.Session.Workspace.Id, Token));
@@ -97,10 +145,10 @@ public sealed class SqliteWorkspaceStoreTests
         using var temp = new Temp(); var definition = Definition();
         await using var store = new SqliteWorkspaceStore(temp.Database);
         await store.SaveDefinitionAsync(definition, true, Token);
-        await store.SaveAsync(definition.Session.WithCamera(new(new(88, 99), 1.2)), Token);
+        await store.SaveAsync(definition.Session.WithCamera(new CameraState(new(88, 99), 1.2)), Token);
         var actual = await store.LoadDefinitionAsync(definition.Session.Workspace, Token);
         Assert.Equal(Json(definition.MonitorPins), Json(actual.MonitorPins));
-        Assert.Equal(new VirtualPoint(88, 99), actual.Session.Camera.Position);
+        Assert.Equal(new VirtualPoint(88, 99), actual.Session.Camera.Fallback.Position);
     }
 
     [Fact]
@@ -287,11 +335,11 @@ public sealed class SqliteWorkspaceStoreTests
             Assert.Equal(112u, settings.Hotkey.VirtualKey); Assert.False(settings.AutoRestoreLastActive);
             Assert.False(settings.Desktop.StartWithWindows); Assert.False(settings.Desktop.StartInputOnLaunch);
         }
-        Assert.Equal(2L, DatabaseVersion(temp.Database));
+        Assert.Equal(3L, DatabaseVersion(temp.Database));
         Assert.Equal(before, TableSnapshot(temp.Database));
         await using (var reopened = new SqliteWorkspaceStore(temp.Database))
             Assert.Equal(definition.Session.Workspace.Id, (await reopened.GetLastActiveAsync(Token))!.Workspace.Id);
-        Assert.Equal(2L, DatabaseVersion(temp.Database));
+        Assert.Equal(3L, DatabaseVersion(temp.Database));
         Assert.Equal(before, TableSnapshot(temp.Database));
         // Phase 9's InitializeSchema accepts only 0 or 1, so this header rejects its writer before any settings read/save.
         Assert.False(DatabaseVersion(temp.Database) is 0 or 1);
@@ -367,7 +415,7 @@ public sealed class SqliteWorkspaceStoreTests
     private static RecoveryDocument Recovery()
     {
         var identity = new NativeWindowIdentity(Guid.NewGuid(), 1234, 100, 123456, 10, @"C:\Apps\fixture.exe", "Fixture");
-        return new(1, Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, new(new(123, -456), .5),
+        return new(1, Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, new CameraState(new(123, -456), .5),
             [new(Guid.NewGuid(), identity, new(100, 200, 400, 500), new(0, 1, 0, 0, 0, 0, new(100, 200, 400, 500)), SavedWindowState.Normal)]);
     }
     private static SqliteConnection OpenRaw(string path) { var connection = new SqliteConnection($"Data Source={path};Pooling=False"); connection.Open(); return connection; }

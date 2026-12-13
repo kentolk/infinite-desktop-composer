@@ -14,7 +14,7 @@ public sealed class WorkspaceCoordinatorTests
     private static WorkspaceDefinition Definition(string name = "Saved", int count = 1, bool enabled = false)
     {
         var workspace = new WorkspaceIdentity(Guid.NewGuid(), name);
-        return new(new(workspace, new(new(0, 0), .75), Enumerable.Range(0, count).Select(index =>
+        return new(new(workspace, new CameraState(new(0, 0), .75), Enumerable.Range(0, count).Select(index =>
             new WindowPlacement(Guid.NewGuid(), workspace.Id, new("fixture", "fixture.exe", "fixture", priority: index), new(new(600 + index * 50, 350), new(400, 250)),
                 launchProfile: enabled ? new(Guid.NewGuid(), "fixture.exe", isEnabled: true) : null))));
     }
@@ -229,12 +229,12 @@ public sealed class WorkspaceCoordinatorTests
         await f.Coordinator.RestoreLastActiveAsync(Token); var writes = f.Persistence.Writes;
         for (var index = 0; index < 100; index++) ManagementTests.Pan(f.Controller, 1);
         await f.Coordinator.FlushAsync(Token);
-        Assert.Equal(100, f.Persistence.Definitions[definition.Session.Workspace.Id].Session.Camera.Position.X);
+        Assert.Equal(100, f.Persistence.Definitions[definition.Session.Workspace.Id].Session.Camera.Fallback.Position.X);
         Assert.Equal(writes + 1, f.Persistence.Writes);
         f.Persistence.Fail = true; ManagementTests.Pan(f.Controller, 20);
         await Assert.ThrowsAsync<IOException>(() => f.Coordinator.FlushAsync(Token)); Assert.NotNull(f.Coordinator.LastError);
         f.Persistence.Fail = false; await f.Coordinator.FlushAsync(Token);
-        Assert.Equal(120, f.Persistence.Definitions[definition.Session.Workspace.Id].Session.Camera.Position.X);
+        Assert.Equal(120, f.Persistence.Definitions[definition.Session.Workspace.Id].Session.Camera.Fallback.Position.X);
         Assert.Null(f.Coordinator.LastError);
     }
 
@@ -303,14 +303,14 @@ public sealed class WorkspaceCoordinatorTests
         {
             store.Changed += (_, snapshot) =>
             {
-                if (snapshot.Mode == ComposerMode.Normal && snapshot.Session.Camera.Position.X == 10)
+                if (snapshot.Mode == ComposerMode.Normal && snapshot.Session.Camera.Fallback.Position.X == 10)
                     ManagementTests.Pan(controller, 20);
             };
         });
         f.Runtime.Windows = [Runtime()]; await f.Coordinator.RestoreLastActiveAsync(Token);
         ManagementTests.Pan(f.Controller, 10); await f.Coordinator.FlushAsync(Token);
-        Assert.Equal(30, f.Controller.Snapshot.Session.Camera.Position.X);
-        Assert.Equal(30, f.Persistence.Definitions[definition.Session.Workspace.Id].Session.Camera.Position.X);
+        Assert.Equal(30, f.Controller.Snapshot.Session.Camera.Fallback.Position.X);
+        Assert.Equal(30, f.Persistence.Definitions[definition.Session.Workspace.Id].Session.Camera.Fallback.Position.X);
     }
 
     [Fact]

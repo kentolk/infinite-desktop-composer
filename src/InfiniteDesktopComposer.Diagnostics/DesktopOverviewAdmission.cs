@@ -39,7 +39,7 @@ internal static class DesktopOverviewAdmission
             var live = controller.Snapshot;
             if (request is not null && !queue.CompleteAdmission(request, live.InputRevision)) return;
             if (!IsAdmitted()) return;
-            show(new(opened, topology, bounds, live.Session.Camera, pointer, delta));
+            show(new(opened, topology, bounds, CameraAt(topology, live.Session.Camera, pointer), pointer, delta));
             shown = true;
         }
         finally
@@ -60,5 +60,15 @@ internal static class DesktopOverviewAdmission
                 && live.Session.Workspace.Id == source.Session.Workspace.Id && live.InputRevision == source.InputRevision + 2
                 && (request is null || queue.IsCurrent(request));
         }
+    }
+
+    /// <summary>The camera of the monitor under the pointer; gaps resolve to the fallback camera.</summary>
+    private static CameraState CameraAt(DesktopTopology topology, PerMonitorCamera cameras, ScreenPoint pointer)
+    {
+        foreach (var monitor in topology.Monitors)
+            if (monitor.Bounds.Left <= pointer.X && pointer.X < monitor.Bounds.Right &&
+                monitor.Bounds.Top <= pointer.Y && pointer.Y < monitor.Bounds.Bottom)
+                return cameras[monitor.PersistentId ?? monitor.RuntimeId];
+        return cameras.Fallback;
     }
 }

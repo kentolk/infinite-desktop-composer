@@ -15,7 +15,7 @@ public class InertiaPumpTests
         pump.TryPost(new MovePan(id, new(20, 0), start + 20));
         pump.TryPost(new MovePan(id, new(40, 0), start + 40));
         pump.TryPost(new EndPan(id, new(60, 0), start + 60));
-        await Until(() => controller.Snapshot.Session.Camera.Position.X < -65);
+        await Until(() => controller.Snapshot.Session.Camera.Fallback.Position.X < -65);
         pump.RequestCancel(InputCancelReason.Escape);
         await Until(() => controller.Snapshot.Mode == ComposerMode.Normal);
         await pump.DisposeAsync(); var before = controller.Snapshot;
@@ -52,7 +52,7 @@ public class InertiaPumpTests
             else Assert.True(pump.TryPost(new BeginPan(Guid.NewGuid(), new(5, 5), 1200)));
             release.Set();
             await Until(() => controller.Snapshot.Mode == (recovery ? ComposerMode.Recovery : ComposerMode.Panning));
-            Assert.Equal(new VirtualPoint(-60, 0), controller.Snapshot.Session.Camera.Position);
+            Assert.Equal(new VirtualPoint(-60, 0), controller.Snapshot.Session.Camera.Fallback.Position);
         }
         finally { release.Set(); }
     }

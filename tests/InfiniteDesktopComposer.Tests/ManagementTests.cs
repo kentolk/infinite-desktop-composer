@@ -64,6 +64,25 @@ public class ManagementTests
         Assert.Equal(new PixelRect(220, 240, 820, 640), platform.Bounds);
     }
 
+    [Fact]
+    public async Task Engine_projects_windows_through_the_host_monitor_camera()
+    {
+        var log = new List<string>(); var store = Store();
+        using var controller = new ComposerController(store, pointer => pointer.X < 1920 ? "monitor-A" : "monitor-B");
+        DesktopTopology topology = new([
+            new("monitor-A", new(new(0, 0), new(1920, 1080)), new(new(0, 0), new(1920, 1040)), true),
+            new("monitor-B", new(new(1920, 0), new(1920, 1080)), new(new(1920, 0), new(1920, 1040)))
+        ]);
+        var platform = new Platform(log) { Topology = topology };
+        await using var engine = new WindowManagementEngine(controller, store, platform, new Journal(log));
+        await engine.InitializeAsync(TestContext.Current.CancellationToken);
+        await engine.ManageAsync([new(1, 10, "fixture.exe", "fixture")], TestContext.Current.CancellationToken);
+        await engine.DrainAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(new PixelRect(100, 100, 400, 300), platform.Bounds);
+        Pan(controller, 100); await engine.DrainAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(new PixelRect(0, 100, 300, 300), platform.Bounds);
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, true)]
@@ -151,7 +170,7 @@ public class ManagementTests
         platform.State = SavedWindowState.Normal; platform.Bounds = new(420, 240, 1020, 640);
         platform.AfterObserve = () => { platform.AfterObserve = null; Pan(controller, 75); };
         Pan(controller, 100); await engine.DrainAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(175, controller.Snapshot.Session.Camera.Position.X);
+        Assert.Equal(175, controller.Snapshot.Session.Camera.Fallback.Position.X);
         Assert.Equal(new PixelRect(420, 240, 1020, 640), platform.Bounds);
         Assert.DoesNotContain("move", log);
         Pan(controller, 25); await engine.DrainAsync(TestContext.Current.CancellationToken);
@@ -287,11 +306,11 @@ public class ManagementTests
         await engine.InitializeAsync(TestContext.Current.CancellationToken);
         await engine.ManageAsync([new(1, 10, "fixture.exe", "fixture")], TestContext.Current.CancellationToken);
         await engine.DrainAsync(TestContext.Current.CancellationToken);
-        controller.Dispatch(new SwitchWorkspace(new(new(Guid.NewGuid(), "other"), new(new(500, 500), 1), [])));
+        controller.Dispatch(new SwitchWorkspace(new(new(Guid.NewGuid(), "other"), new CameraState(new(500, 500), 1), [])));
         Pan(controller, 200); await engine.DrainAsync(TestContext.Current.CancellationToken);
         Assert.DoesNotContain("move", log);
         await engine.RestoreAsync(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(700, controller.Snapshot.Session.Camera.Position.X);
+        Assert.Equal(700, controller.Snapshot.Session.Camera.Fallback.Position.X);
     }
 
     [Fact]
@@ -302,7 +321,7 @@ public class ManagementTests
         var reentered = false;
         store.Changed += (_, state) =>
         {
-            if (state.Mode == ComposerMode.Panning && state.Session.Camera.Position.X == 100 && !reentered)
+            if (state.Mode == ComposerMode.Panning && state.Session.Camera.Fallback.Position.X == 100 && !reentered)
             { reentered = true; controller.Dispatch(new EndPan(state.OperationId!.Value, new(-250, 0))); }
         };
         await using var engine = new WindowManagementEngine(controller, store, platform, journal);
@@ -313,7 +332,7 @@ public class ManagementTests
         Assert.True(reentered); Assert.Equal(-150, platform.Bounds.Left); Assert.Equal(ComposerMode.Normal, controller.Snapshot.Mode);
     }
 
-    internal static ComposerStateStore Store() => new(new(new(Guid.NewGuid(), "test"), new(new(0, 0), 1), []));
+    internal static ComposerStateStore Store() => new(new(new(Guid.NewGuid(), "test"), new CameraState(new(0, 0), 1), []));
     internal static void Pan(ComposerController controller, int distance)
     { var id = Guid.NewGuid(); controller.Dispatch(new BeginPan(id, new(0, 0))); controller.Dispatch(new EndPan(id, new(-distance, 0))); }
     [Fact]
@@ -356,7 +375,7 @@ public class ManagementTests
     {
         var log = new List<string>(); var store = Store(); using var controller = new ComposerController(store);
         var platform = new Platform(log); var journal = new Journal(log);
-        journal.Document = new(1, Guid.NewGuid(), store.Snapshot.Session.Workspace.Id, DateTimeOffset.UtcNow, new(new(20, 30), 1),
+        journal.Document = new(1, Guid.NewGuid(), store.Snapshot.Session.Workspace.Id, DateTimeOffset.UtcNow, new CameraState(new(20, 30), 1),
             [new(Guid.NewGuid(), platform.Identity, platform.Bounds, new(0, 1, 0, 0, 0, 0, platform.Bounds), SavedWindowState.Normal)]);
         var engine = new WindowManagementEngine(controller, store, platform, journal);
         await engine.InitializeAsync(TestContext.Current.CancellationToken);
@@ -367,7 +386,7 @@ public class ManagementTests
         await using var confirmed = new WindowManagementEngine(controller, store, platform, journal);
         await confirmed.InitializeAsync(TestContext.Current.CancellationToken);
         await confirmed.RestoreAsync(true, TestContext.Current.CancellationToken);
-        Assert.Contains("restore", log); Assert.Equal(20, controller.Snapshot.Session.Camera.Position.X);
+        Assert.Contains("restore", log); Assert.Equal(20, controller.Snapshot.Session.Camera.Fallback.Position.X);
     }
 
     [Theory]
@@ -462,7 +481,7 @@ public class ManagementTests
     public async Task EmptyOldJournalStartsNewSessionAtCurrentCamera()
     {
         var log = new List<string>(); var store = Store(); using var controller = new ComposerController(store);
-        var journal = new Journal(log) { Document = new(1, Guid.NewGuid(), store.Snapshot.Session.Workspace.Id, DateTimeOffset.UtcNow, new(new(999, 999), 1), []) };
+        var journal = new Journal(log) { Document = new(1, Guid.NewGuid(), store.Snapshot.Session.Workspace.Id, DateTimeOffset.UtcNow, new CameraState(new(999, 999), 1), []) };
         var oldSession = journal.Document.SessionId;
         await using var engine = new WindowManagementEngine(controller, store, new Platform(log), journal);
         await engine.InitializeAsync(TestContext.Current.CancellationToken);
@@ -511,11 +530,11 @@ public class ManagementTests
         Assert.False(controller.Dispatch(new ReplaceManagedWindows(controller.Snapshot.Version, ws, [])).Applied);
         controller.Dispatch(new RequestRecovery());
         Assert.False(controller.Dispatch(new ReplaceManagedWindows(controller.Snapshot.Version, ws, [])).Applied);
-        Assert.False(controller.Dispatch(new FinishManagedRecovery(0, ws, s.Session.Camera)).Applied);
-        Assert.True(controller.Dispatch(new FinishManagedRecovery(controller.Snapshot.Version, ws, s.Session.Camera)).Applied);
+        Assert.False(controller.Dispatch(new FinishManagedRecovery(0, ws, s.Session.Camera.Fallback)).Applied);
+        Assert.True(controller.Dispatch(new FinishManagedRecovery(controller.Snapshot.Version, ws, s.Session.Camera.Fallback)).Applied);
         Assert.Empty(controller.Snapshot.Session.Windows);
         var gesture = Guid.NewGuid(); controller.Dispatch(new BeginPan(gesture, new(0, 0))); controller.Dispatch(new RequestRecovery());
-        controller.Dispatch(new FinishManagedRecovery(controller.Snapshot.Version, ws, s.Session.Camera));
+        controller.Dispatch(new FinishManagedRecovery(controller.Snapshot.Version, ws, s.Session.Camera.Fallback));
         Assert.False(controller.Dispatch(new MovePan(gesture, new(500, 500))).Applied);
     }
 

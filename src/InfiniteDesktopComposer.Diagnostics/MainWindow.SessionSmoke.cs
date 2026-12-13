@@ -36,7 +36,7 @@ public partial class MainWindow
             if (_input.IsRunning) throw new InvalidOperationException("Session smoke must not install input hooks.");
             await using (var journal = new AtomicFileRecoveryJournal(legacyPath))
                 await journal.WriteAsync(new(1, Guid.NewGuid(), _controller.Snapshot.Session.Workspace.Id, DateTimeOffset.UtcNow,
-                    _controller.Snapshot.Session.Camera, []), CancellationToken.None);
+                    _controller.Snapshot.Session.Camera.Fallback, []), CancellationToken.None);
             legacyBytes = await File.ReadAllBytesAsync(legacyPath);
             var start = new ProcessStartInfo(_options.FixtureExecutable!) { UseShellExecute = false, CreateNoWindow = true };
             foreach (var argument in new[] { "--fixture-server", "--ready-file", firstReadyPath, "--token", token }) start.ArgumentList.Add(argument);

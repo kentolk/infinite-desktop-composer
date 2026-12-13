@@ -36,7 +36,7 @@ public class NavigationCancellationTests
                     && value.Session.Camera == centered.Session.Camera) barrier.TrySetResult();
             };
             // This accepted no-op navigation can publish only if earlier stale input was rejected.
-            pump.TryPost(new NavigateCamera(centered.Version, centered.Session.Workspace.Id, f.Id, centered.Session.Camera));
+            pump.TryPost(new NavigateCamera(centered.Version, centered.Session.Workspace.Id, f.Id, centered.Session.Camera.Fallback));
             release.Set();
             await barrier.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
             Assert.Equal(centered.Session.Camera, f.Controller.Snapshot.Session.Camera);

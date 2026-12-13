@@ -22,7 +22,7 @@ internal static class WorkspaceDefinitionCodec
             ValidateSize(json); using var parsed = JsonDocument.Parse(json); var root = parsed.RootElement;
             var session = root.GetProperty("Session"); var identity = session.GetProperty("Workspace");
             var workspace = new WorkspaceIdentity(Id(identity, "Id"), Text(identity, "Name"));
-            var camera = session.GetProperty("Camera"); var position = camera.GetProperty("Position");
+            var camera = session.GetProperty("Camera");
             var windows = new List<WindowPlacement>();
             foreach (var item in session.GetProperty("Windows").EnumerateArray())
             {
@@ -44,7 +44,7 @@ internal static class WorkspaceDefinitionCodec
                 var anchor = pin.GetProperty("Anchor"); var bounds = anchor.GetProperty("RelativeBounds");
                 pins.Add(new(Id(pin, "WindowId"), new(Text(anchor, "MonitorId"), new(bounds.GetProperty("Left").GetInt32(), bounds.GetProperty("Top").GetInt32(), bounds.GetProperty("Right").GetInt32(), bounds.GetProperty("Bottom").GetInt32())), pin.GetProperty("Suspended").GetBoolean()));
             }
-            return new(new(workspace, new(new(position.GetProperty("X").GetDouble(), position.GetProperty("Y").GetDouble()), camera.GetProperty("Zoom").GetDouble()), windows), pins);
+            return new(new(workspace, ReadCameras(camera), windows), pins);
         }
         catch (Exception error) when (error is not OutOfMemoryException and not InvalidDataException) { throw new InvalidDataException("Saved layout is invalid.", error); }
     }
@@ -92,6 +92,20 @@ internal static class WorkspaceDefinitionCodec
         if (arguments.Any(argument => argument is null)) throw new InvalidDataException("Null argument."); return arguments;
     }
     private static void ValidateSize(string json) { if (Encoding.UTF8.GetByteCount(json) > MaximumBytes) throw new InvalidDataException("Saved data exceeds size limit."); }
+    /// <summary>Accepts the legacy CameraState shape and the current PerMonitorCamera shape ({Fallback, Entries}).</summary>
+    private static PerMonitorCamera ReadCameras(JsonElement camera)
+    {
+        if (camera.ValueKind != JsonValueKind.Object || !camera.TryGetProperty("Fallback", out var fallback))
+            return new PerMonitorCamera(ReadCamera(camera));
+        var result = new PerMonitorCamera(ReadCamera(fallback));
+        if (camera.TryGetProperty("Entries", out var entries) && entries.ValueKind == JsonValueKind.Object)
+            foreach (var entry in entries.EnumerateObject())
+                result = result.With(entry.Name, ReadCamera(entry.Value));
+        return result;
+    }
+    private static CameraState ReadCamera(JsonElement camera) =>
+        new(new VirtualPoint(camera.GetProperty("Position").GetProperty("X").GetDouble(), camera.GetProperty("Position").GetProperty("Y").GetDouble()),
+            camera.GetProperty("Zoom").GetDouble());
     private static Guid Id(JsonElement root, string name) => root.GetProperty(name).GetGuid();
     private static string Text(JsonElement root, string name) => root.GetProperty(name).GetString() ?? throw new InvalidDataException("Missing " + name);
     private static string? Optional(JsonElement root, string name) => root.GetProperty(name).ValueKind == JsonValueKind.Null ? null : Text(root, name);

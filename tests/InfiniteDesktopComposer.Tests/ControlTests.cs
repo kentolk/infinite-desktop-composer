@@ -8,7 +8,7 @@ public sealed class ControlTests
     private static WorkspaceSession Session(ComposerMode mode = ComposerMode.Normal)
     {
         var workspace = new WorkspaceIdentity(Guid.NewGuid(), "Test");
-        return new(workspace, new(new(100, 200), 0.75),
+        return new(workspace, new CameraState(new(100, 200), 0.75),
             [new(Guid.NewGuid(), workspace.Id, new("editor"), new(new(20, 30), new(800, 600)),
                 pinState: new(new(9, 8)))], mode);
     }
@@ -24,14 +24,14 @@ public sealed class ControlTests
         Assert.True(controller.Dispatch(new BeginPan(id, new(10, 20))).Applied);
         var token = controller.OperationToken;
         Assert.True(controller.Dispatch(new MovePan(id, new(25, 5))).Applied);
-        Assert.Equal(new VirtualPoint(85, 215), controller.Snapshot.Session.Camera.Position);
+        Assert.Equal(new VirtualPoint(85, 215), controller.Snapshot.Session.Camera.Fallback.Position);
         Assert.True(controller.Dispatch(new EndPan(id, new(40, 50))).Applied);
-        Assert.Equal(new VirtualPoint(70, 170), controller.Snapshot.Session.Camera.Position);
-        Assert.Equal(0.75, controller.Snapshot.Session.Camera.Zoom);
+        Assert.Equal(new VirtualPoint(70, 170), controller.Snapshot.Session.Camera.Fallback.Position);
+        Assert.Equal(0.75, controller.Snapshot.Session.Camera.Fallback.Zoom);
         Assert.Equal(ComposerMode.Normal, controller.Snapshot.Mode);
         Assert.True(token.IsCancellationRequested);
         Assert.Same(source.Windows[0], controller.Snapshot.Session.Windows[0]);
-        Assert.Equal(new VirtualPoint(100, 200), source.Camera.Position);
+        Assert.Equal(new VirtualPoint(100, 200), source.Camera.Fallback.Position);
     }
 
     [Fact]
@@ -66,8 +66,8 @@ public sealed class ControlTests
         var overview = controller.Snapshot;
         Assert.Equal(ComposerMode.Overview, overview.Mode);
         Assert.NotNull(overview.Draft);
-        var changedDraft = overview.Draft.WithCamera(new(new(900, 800), 0.1));
-        Assert.Equal(new VirtualPoint(100, 200), overview.Session.Camera.Position);
+        var changedDraft = overview.Draft.WithCamera(new CameraState(new(900, 800), 0.1));
+        Assert.Equal(new VirtualPoint(100, 200), overview.Session.Camera.Fallback.Position);
         Assert.NotEqual(changedDraft.Layout.Camera, overview.Session.Camera);
         Assert.False(controller.Dispatch(new BeginPan(Guid.NewGuid(), new(0, 0))).Applied);
         Assert.False(controller.Dispatch(new BeginInertia(Guid.NewGuid())).Applied);

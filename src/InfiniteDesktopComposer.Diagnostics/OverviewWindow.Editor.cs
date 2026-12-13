@@ -121,7 +121,7 @@ public partial class OverviewWindow
     {
         foreach (var frame in monitorFrames) OverviewCanvas.Children.Remove(frame);
         monitorFrames.Clear();
-        if (topology?.TryGetVisibleWorldRegions(draft.Source.Camera, out var regions) != true) return;
+        if (topology?.TryGetVisibleWorldRegions(draft.Source.Camera.Fallback, out var regions) != true) return;
         var dpi = VisualTreeHelper.GetDpi(OverviewCanvas);
         for (var i = 0; i < regions!.Count; i++)
         {
@@ -139,19 +139,19 @@ public partial class OverviewWindow
     {
         if (MiniMapCanvas.ActualWidth <= 0 || MiniMapCanvas.ActualHeight <= 0 || !TryViewport(out var viewport)) return;
         MiniMapCanvas.Children.Clear();
-        var scene = OverviewEditorGeometry.Scene(draft.Layout.Windows, draft.Source.Camera, topology).ToList();
+        var scene = OverviewEditorGeometry.Scene(draft.Layout.Windows, draft.Source.Camera.Fallback, topology).ToList();
         var current = new VirtualRect(view.Position, new(viewport!.Width / view.Zoom, viewport.Height / view.Zoom));
         scene.Add(current);
         if (!miniMapDragging)
         {
-            if (!OverviewEditorGeometry.TryFit(scene, new(MiniMapCanvas.ActualWidth, MiniMapCanvas.ActualHeight), draft.Source.Camera, out var fitted)) return;
+            if (!OverviewEditorGeometry.TryFit(scene, new(MiniMapCanvas.ActualWidth, MiniMapCanvas.ActualHeight), draft.Source.Camera.Fallback, out var fitted)) return;
             miniMapView = fitted;
         }
         if (miniMapView is null) return;
-        if (topology?.TryGetVisibleWorldRegions(draft.Source.Camera, out var monitors) == true)
+        if (topology?.TryGetVisibleWorldRegions(draft.Source.Camera.Fallback, out var monitors) == true)
             foreach (var monitor in monitors!) AddMiniRect(monitor, "#242A3B", "#505979", false);
         foreach (var window in draft.Layout.Windows)
-            if (OverviewGeometry.TryDisplayBounds(window, draft.Source.Camera, out var bounds))
+            if (OverviewGeometry.TryDisplayBounds(window, draft.Source.Camera.Fallback, out var bounds))
                 AddMiniRect(bounds!, window.Id == selectedId ? "#A6ADFF" : "#536080", "#7884A4", false);
         AddMiniRect(current, null, "#E8EBF7", true);
     }

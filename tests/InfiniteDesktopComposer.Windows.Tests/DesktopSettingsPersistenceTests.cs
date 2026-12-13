@@ -67,7 +67,7 @@ public sealed class DesktopSettingsPersistenceTests
             await using (var reopened = new SqliteWorkspaceStore(path))
             {
                 await Assert.ThrowsAsync<InvalidDataException>(() => reopened.GetSettingsAsync(TestContext.Current.CancellationToken));
-                var state = new ComposerStateStore(new(new(Guid.NewGuid(), "Rejected preferences"), new(new(0, 0), 1), []));
+                var state = new ComposerStateStore(new(new(Guid.NewGuid(), "Rejected preferences"), new CameraState(new(0, 0), 1), []));
                 using var controller = new ComposerController(state);
                 var platform = new WindowsWindowMotionPlatform(new(Environment.ProcessId));
                 await using var engine = new WindowManagementEngine(controller, state, platform, reopened.RecoveryJournal);
@@ -83,7 +83,7 @@ public sealed class DesktopSettingsPersistenceTests
             using var verify = new SqliteConnection($"Data Source={path};Pooling=False"); verify.Open();
             using var read = verify.CreateCommand(); read.CommandText = "SELECT Value FROM UserSettings WHERE Key='preferences'";
             Assert.Equal(payload, read.ExecuteScalar());
-            read.CommandText = "PRAGMA user_version"; Assert.Equal(2L, read.ExecuteScalar());
+            read.CommandText = "PRAGMA user_version"; Assert.Equal(3L, read.ExecuteScalar());
         }
         finally { Directory.Delete(directory, true); }
     }

@@ -13,7 +13,14 @@ public sealed partial class SqliteWorkspaceStore
         _ = WorkspaceDefinitionCodec.Encode(definition);
         var session = definition.Session; var workspaceId = session.Workspace.Id.ToString("D");
         using (var command = Command("INSERT INTO Workspaces(Id,Name,CameraX,CameraY,Zoom,UpdatedUtc) VALUES($id,$name,$x,$y,$zoom,$utc) ON CONFLICT(Id) DO UPDATE SET Name=excluded.Name,CameraX=excluded.CameraX,CameraY=excluded.CameraY,Zoom=excluded.Zoom,UpdatedUtc=excluded.UpdatedUtc;", transaction,
-            ("$id", workspaceId), ("$name", session.Workspace.Name), ("$x", session.Camera.Position.X), ("$y", session.Camera.Position.Y), ("$zoom", session.Camera.Zoom), ("$utc", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture)))) command.ExecuteNonQuery();
+            ("$id", workspaceId), ("$name", session.Workspace.Name), ("$x", session.Camera.Fallback.Position.X), ("$y", session.Camera.Fallback.Position.Y), ("$zoom", session.Camera.Fallback.Zoom), ("$utc", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture)))) command.ExecuteNonQuery();
+        using (var command = Command("DELETE FROM MonitorCameras WHERE WorkspaceId=$id;", transaction, ("$id", workspaceId))) command.ExecuteNonQuery();
+        foreach (var entry in session.Camera.Entries)
+        {
+            token.ThrowIfCancellationRequested();
+            using (var command = Command("INSERT INTO MonitorCameras(WorkspaceId,MonitorKey,CameraX,CameraY,Zoom) VALUES($workspace,$key,$x,$y,$zoom);", transaction,
+                ("$workspace", workspaceId), ("$key", entry.Key), ("$x", entry.Value.Position.X), ("$y", entry.Value.Position.Y), ("$zoom", entry.Value.Zoom))) command.ExecuteNonQuery();
+        }
         using (var command = Command("DELETE FROM WindowPlacements WHERE WorkspaceId=$id;", transaction, ("$id", workspaceId))) command.ExecuteNonQuery();
         for (var ordinal = 0; ordinal < session.Windows.Count; ordinal++)
         {
@@ -42,12 +49,19 @@ public sealed partial class SqliteWorkspaceStore
     }
     private WorkspaceDefinition ReadDefinition(Guid workspaceId)
     {
-        WorkspaceIdentity workspace; CameraState camera;
+        WorkspaceIdentity workspace; PerMonitorCamera camera;
         using (var command = Command("SELECT Name,CameraX,CameraY,Zoom FROM Workspaces WHERE Id=$id;", null, ("$id", workspaceId.ToString("D"))))
         using (var reader = command.ExecuteReader())
         {
             if (!reader.Read()) throw new KeyNotFoundException("Workspace does not exist.");
-            workspace = new(workspaceId, reader.GetString(0)); camera = new(new(reader.GetDouble(1), reader.GetDouble(2)), reader.GetDouble(3));
+            workspace = new(workspaceId, reader.GetString(0));
+            camera = new PerMonitorCamera(new CameraState(new VirtualPoint(reader.GetDouble(1), reader.GetDouble(2)), reader.GetDouble(3)));
+        }
+        using (var command = Command("SELECT MonitorKey,CameraX,CameraY,Zoom FROM MonitorCameras WHERE WorkspaceId=$id;", null, ("$id", workspaceId.ToString("D"))))
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+                camera = camera.With(reader.GetString(0), new CameraState(new VirtualPoint(reader.GetDouble(1), reader.GetDouble(2)), reader.GetDouble(3)));
         }
         var windows = new List<WindowPlacement>();
         using (var command = Command("""

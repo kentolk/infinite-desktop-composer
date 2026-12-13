@@ -54,11 +54,11 @@ public sealed partial class WindowManagementEngine
             if (read.Outcome != MotionOutcome.Applied || read.Window is null) return new(saved.Id, read.Outcome, read.Message, read.NativeError);
             captured = read.Window;
             var topology = platform.ReadTopology();
-            if (!TrySavedTarget(saved, monitorPin, captured, live.Session.Camera, topology, out var effective, out var target, out var suspend))
+            if (!TrySavedTarget(saved, monitorPin, captured, live.Session.Camera.Fallback, topology, out var effective, out var target, out var suspend))
                 return new(saved.Id, topology.Monitors.Count == 0 ? MotionOutcome.NoMonitors : MotionOutcome.Unrepresentable);
             if (previous is null)
             {
-                var original = document is { PendingEntries.Count: > 0 } ? document : new RecoveryDocument(1, Guid.NewGuid(), saved.WorkspaceId, DateTimeOffset.UtcNow, live.Session.Camera, []);
+                var original = document is { PendingEntries.Count: > 0 } ? document : new RecoveryDocument(1, Guid.NewGuid(), saved.WorkspaceId, DateTimeOffset.UtcNow, live.Session.Camera.Fallback, []);
                 var updated = CopyDocument(original, original.PendingEntries.Append(new RecoveryEntry(saved.Id, captured.Identity,
                     captured.ScreenBounds, captured.Placement, captured.State)));
                 try { await journal.WriteAsync(updated, cancellationToken).ConfigureAwait(false); }
@@ -81,6 +81,7 @@ public sealed partial class WindowManagementEngine
             if (actual.Window is not { } observed || actual.Outcome != MotionOutcome.Applied || observed.State != saved.State ||
                 saved.State == SavedWindowState.Normal && observed.ScreenBounds != target)
                 return new(saved.Id, MotionOutcome.VerificationFailed, "Saved geometry or show state was not confirmed.");
+            var hostCamera = CameraFor(live.Session.Camera, HostKeyOf(observed.ScreenBounds, topology));
             while (true)
             {
                 live = controller.Snapshot;
@@ -90,7 +91,7 @@ public sealed partial class WindowManagementEngine
                 if (!controller.Dispatch(new ReplaceManagedWindows(live.Version, saved.WorkspaceId,
                     live.Session.Windows.Select(w => w.Id == saved.Id ? effective! : w).ToArray())).Applied) continue;
                 bindings.Add(saved.Id, captured.Identity);
-                observations[saved.Id] = new(observed.ScreenBounds, live.Session.Camera, observed.State, observed.State == SavedWindowState.Normal);
+                observations[saved.Id] = new(observed.ScreenBounds, hostCamera, observed.State, observed.State == SavedWindowState.Normal);
                 if (monitorPin is not null)
                 {
                     if (suspend) { suspendedPins[saved.Id] = monitorPin.Anchor; if (saved.State != SavedWindowState.Normal) visiblePending.Add(saved.Id); }
@@ -141,7 +142,7 @@ public sealed partial class WindowManagementEngine
                 var actual = platform.Observe(identity);
                 if (actual.Window is not { } captured || actual.Outcome != MotionOutcome.Applied) return new(windowId, actual.Outcome);
                 if (captured.State != placement.State) return new(windowId, MotionOutcome.Conflict);
-                if (!TryRebase(placement, new(identity, bounds, captured.Placement, captured.State), live.Session.Camera, out var normal))
+                if (!TryRebase(placement, new(identity, bounds, captured.Placement, captured.State), live.Session.Camera.Fallback, out var normal))
                     return new(windowId, MotionOutcome.Unrepresentable);
                 if (placement.PinState is not null) normal = normal!.Pin(placement.PinState);
                 if (!CanManage(controller.Snapshot)) return new(windowId, MotionOutcome.Cancelled);

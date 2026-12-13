@@ -14,7 +14,7 @@ public sealed class InertiaSettingsTests
         InertiaControllerTests.Fling(controller);
         Assert.Equal(ComposerMode.Normal, controller.Snapshot.Mode);
         Assert.Null(controller.Snapshot.OperationId);
-        Assert.Equal(new VirtualPoint(-60, 0), controller.Snapshot.Session.Camera.Position);
+        Assert.Equal(new VirtualPoint(-60, 0), controller.Snapshot.Session.Camera.Fallback.Position);
     }
 
     [Theory]
